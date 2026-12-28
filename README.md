@@ -21,6 +21,7 @@ Sistem pemantauan suhu dan kelembaban banyak ruangan secara realtime. Perangkat 
 - [Keamanan](#keamanan)
 - [Batasan](#batasan)
 - [Struktur Proyek](#struktur-proyek)
+- [Lisensi](#lisensi)
 
 ## Fitur
 
@@ -246,3 +247,7 @@ pemantauan-suhu/
     ├── PERANGKAT_DAN_BOM.md        # Daftar perangkat keras & perbandingan sensor
     └── INSTALASI.md                # Panduan instalasi lengkap step-by-step
 ```
+
+## Lisensi
+
+Dirilis dengan [lisensi MIT](LICENSE). Chart.js di `assets/vendor` juga berlisensi MIT, lihat [chart-LICENSE.md](assets/vendor/chart-LICENSE.md).
