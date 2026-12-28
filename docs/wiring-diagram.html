@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wiring Diagram — ThermoGuard IoT (ESP32 Touch &amp; Standalone)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      padding: 20px;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 2px solid #e2e8f0;
+    }
+    h1 { font-size: 20px; }
+    .sub { font-size: 13px; color: #475569; }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .tab-btn {
+      padding: 8px 14px;
+      border-radius: 9px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #334155;
+    }
+    .tab-btn.active {
+      background: #0f766e;
+      color: #fff;
+      border-color: #0f766e;
+    }
+    .btn-print {
+      padding: 8px 14px;
+      border-radius: 9px;
+      border: none;
+      background: #0f172a;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .scheme {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+      display: none;
+    }
+    .scheme.active, .show-all .scheme { display: block; }
+    .scheme-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: #ccfbf1;
+      color: #115e59;
+    }
+    .badge-blue { background: #e0f2fe; color: #075985; }
+    .svg-box {
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      background: #fcfdff;
+      padding: 12px;
+      overflow-x: auto;
+      margin-bottom: 16px;
+    }
+    svg { width: 100%; height: auto; min-width: 680px; display: block; }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 12px;
+      margin-bottom: 14px;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border-radius: 8px;
+      border: 1px solid #e2e8f0;
+    }
+    .leg-item { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+    .swatch { width: 18px; height: 5px; border-radius: 3px; display: inline-block; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+    th, td { border: 1px solid #e2e8f0; padding: 8px 10px; text-align: left; }
+    th { background: #f1f5f9; font-size: 12px; }
+    .warn-box {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      border-left: 4px solid #d97706;
+      font-size: 12.5px;
+      color: #78350f;
+    }
+    @media print {
+      .tabs, .btn-print { display: none !important; }
+      .scheme { display: block !important; page-break-inside: avoid; box-shadow: none; }
+      body { padding: 0; background: #fff; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="appWrap">
+    <div class="top">
+      <div>
+        <h1>Wiring Diagram &amp; Pinout — ThermoGuard IoT</h1>
+        <div class="sub">Pilih kombinasi board ESP32 (Layar Sentuh CYD atau Standalone DevKit) dan sensor (DHT22 atau SHT31).</div>
+      </div>
+      <button class="btn-print" onclick="window.print()">Cetak Semua Skema / PDF</button>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-target="cyd-dht22">1A. ESP32 Touch (CYD) + DHT22</button>
+      <button class="tab-btn" data-target="cyd-sht31">1B. ESP32 Touch (CYD) + SHT31</button>
+      <button class="tab-btn" data-target="dev-dht22">2A. ESP32 Standalone + DHT22</button>
+      <button class="tab-btn" data-target="dev-sht31">2B. ESP32 Standalone + SHT31</button>
+      <button class="tab-btn" data-target="ALL">Tampilkan Semua</button>
+    </div>
+
+    <div class="legend">
+      <span class="leg-item"><span class="swatch" style="background:#dc2626;"></span> 3.3V (VCC / VIN)</span>
+      <span class="leg-item"><span class="swatch" style="background:#0f172a;"></span> GND (Ground)</span>
+      <span class="leg-item"><span class="swatch" style="background:#d97706;"></span> DATA / SDA (GPIO 27 / 21 / 4)</span>
+      <span class="leg-item"><span class="swatch" style="background:#0284c7;"></span> SCL (GPIO 22)</span>
+    </div>
+
+    <!-- ==================== SKEMA 1A: CYD + DHT22 ==================== -->
+    <section class="scheme active" id="cyd-dht22">
+      <div class="scheme-head">
+        <div>
+          <h2>Varian 1A: ESP32 Layar Sentuh (CYD ESP32-2432S028R) + Sensor DHT22</h2>
+          <div class="sub">Firmware: <code>firmware/esp32_touchscreen/</code> &bull; Aktifkan <code>#define SENSOR_TYPE_DHT22</code> di <code>config.h</code></div>
+        </div>
+        <span class="badge">Konektor CN1 (JST 1.25mm)</span>
+      </div>
+
+      <div class="svg-box">
+        <svg viewBox="0 0 860 320" xmlns="http://www.w3.org/2000/svg">
+          <rect x="0" y="0" width="860" height="320" fill="#fcfdff"/>
+          <!-- CYD Board -->
+          <rect x="30" y="30" width="330" height="250" rx="14" fill="#fef08a" stroke="#ca8a04" stroke-width="2.5"/>
+          <text x="50" y="58" font-size="15" font-weight="700" fill="#713f12">ESP32-2432S028R (CYD 2.8" TFT)</text>
+          <text x="50" y="76" font-size="11" fill="#854d0e">Tampak Belakang — Konektor Ekspansi CN1</text>
+
+          <!-- TFT & ESP32 Module illustration -->
+          <rect x="50" y="94" width="145" height="110" rx="8" fill="#1e293b" stroke="#0f172a" stroke-width="1.5"/>
+          <text x="122" y="138" text-anchor="middle" font-size="13" font-weight="700" fill="#38bdf8">ESP32-WROOM-32</text>
+          <text x="122" y="158" text-anchor="middle" font-size="10" fill="#cbd5e1">TFT SPI: 12,13,14,15,2,21</text>
+          <text x="122" y="174" text-anchor="middle" font-size="10" fill="#cbd5e1">Touch: 25,32,33,36,39</text>
+          <rect x="50" y="218" width="90" height="36" rx="6" fill="#cbd5e1" stroke="#64748b"/>
+          <text x="95" y="240" text-anchor="middle" font-size="11" font-weight="700" fill="#334155">USB 5V Power</text>
+
+          <!-- CN1 Header -->
+          <rect x="235" y="96" width="108" height="148" rx="8" fill="#fff" stroke="#475569" stroke-width="2"/>
+          <text x="289" y="114" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">Port CN1</text>
+
+          <circle cx="332" cy="138" r="6" fill="#0f172a"/>
+          <text x="320" y="142" text-anchor="end" font-size="12" font-weight="700" fill="#0f172a">GND</text>
+
+          <circle cx="332" cy="168" r="6" fill="#94a3b8"/>
+          <text x="320" y="172" text-anchor="end" font-size="12" fill="#64748b">IO22 (kosong)</text>
+
+          <circle cx="332" cy="198" r="6" fill="#d97706"/>
+          <text x="320" y="202" text-anchor="end" font-size="12" font-weight="700" fill="#b45309">IO27 (DATA)</text>
+
+          <circle cx="332" cy="228" r="6" fill="#dc2626"/>
+          <text x="320" y="232" text-anchor="end" font-size="12" font-weight="700" fill="#b91c1c">3.3V</text>
+
+          <!-- DHT22 Module -->
+          <rect x="595" y="74" width="225" height="184" rx="12" fill="#f1f5f9" stroke="#334155" stroke-width="2"/>
+          <rect x="655" y="92" width="142" height="92" rx="6" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+          <text x="726" y="135" text-anchor="middle" font-size="16" font-weight="800" fill="#0f766e">DHT22</text>
+          <text x="726" y="155" text-anchor="middle" font-size="11" fill="#64748b">Modul Breakout 3-Pin</text>
+          <text x="726" y="170" text-anchor="middle" font-size="10" fill="#64748b">(Pull-up 10kΩ built-in)</text>
+
+          <!-- DHT22 Pins -->
+          <circle cx="610" cy="138" r="6" fill="#0f172a"/>
+          <text x="622" y="142" font-size="12" font-weight="700" fill="#0f172a">GND (-)</text>
+
+          <circle cx="610" cy="198" r="6" fill="#d97706"/>
+          <text x="622" y="202" font-size="12" font-weight="700" fill="#b45309">DATA (OUT)</text>
+
+          <circle cx="610" cy="228" r="6" fill="#dc2626"/>
+          <text x="622" y="232" font-size="12" font-weight="700" fill="#b91c1c">VCC (+)</text>
+
+          <!-- Wires -->
+          <path d="M 338 138 L 604 138" stroke="#0f172a" stroke-width="3.5" fill="none"/>
+          <path d="M 338 198 L 604 198" stroke="#d97706" stroke-width="3.5" fill="none"/>
+          <path d="M 338 228 L 604 228" stroke="#dc2626" stroke-width="3.5" fill="none"/>
+
+          <!-- Wire labels -->
+          <rect x="428" y="124" width="84" height="20" rx="4" fill="#fff" stroke="#cbd5e1"/>
+          <text x="470" y="138" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">Hitam (GND)</text>
+          <rect x="422" y="184" width="96" height="20" rx="4" fill="#fff" stroke="#fde68a"/>
+          <text x="470" y="198" text-anchor="middle" font-size="11" font-weight="700" fill="#b45309">Kuning (IO27)</text>
+          <rect x="428" y="214" width="84" height="20" rx="4" fill="#fff" stroke="#fecaca"/>
+          <text x="470" y="228" text-anchor="middle" font-size="11" font-weight="700" fill="#b91c1c">Merah (3.3V)</text>
+        </svg>
+      </div>
+
+      <table>
+        <thead><tr><th>Pin CYD (Port CN1)</th><th>Pin Modul DHT22 (3-Pin)</th><th>Warna Kabel Disarankan</th><th>Keterangan</th></tr></thead>
+        <tbody>
+          <tr><td><code>3.3V</code></td><td><code>VCC / +</code></td><td>Merah</td><td>Tegangan kerja 3.3V (aman untuk logika ESP32)</td></tr>
+          <tr><td><code>IO27</code></td><td><code>DATA / OUT / S</code></td><td>Kuning</td><td>Pin data 1-wire DHT22 (tidak bentrok dengan TFT/Touch)</td></tr>
+          <tr><td><code>GND</code></td><td><code>GND / -</code></td><td>Hitam</td><td>Ground bersama</td></tr>
+          <tr><td><code>IO22</code></td><td><em>Tidak dipakai</em></td><td>-</td><td>Dibiarkan kosong pada mode DHT22</td></tr>
+        </tbody>
+      </table>
+      <div class="warn-box">
+        <strong>Catatan DHT22 Bare 4-Pin (tanpa PCB modul):</strong> Jika menggunakan sensor DHT22 putih 4-kaki tanpa papan breakout, pasang resistor pull-up <strong>10kΩ</strong> antara pin <strong>VCC (3.3V)</strong> dan pin <strong>DATA</strong>. Kaki ke-3 (NC) dibiarkan tidak terhubung.
+      </div>
+    </section>
+
+    <!-- ==================== SKEMA 1B: CYD + SHT31 ==================== -->
+    <section class="scheme" id="cyd-sht31">
+      <div class="scheme-head">
+        <div>
+          <h2>Varian 1B: ESP32 Layar Sentuh (CYD ESP32-2432S028R) + Sensor SHT31 (I2C)</h2>
+          <div class="sub">Firmware: <code>firmware/esp32_touchscreen/</code> &bull; Aktifkan <code>#define SENSOR_TYPE_SHT31</code> di <code>config.h</code></div>
+        </div>
+        <span class="badge">Konektor CN1 — 4 Kabel Lurus</span>
+      </div>
+
+      <div class="svg-box">
+        <svg viewBox="0 0 860 320" xmlns="http://www.w3.org/2000/svg">
+          <rect x="0" y="0" width="860" height="320" fill="#fcfdff"/>
+          <!-- CYD Board -->
+          <rect x="30" y="30" width="330" height="250" rx="14" fill="#fef08a" stroke="#ca8a04" stroke-width="2.5"/>
+          <text x="50" y="58" font-size="15" font-weight="700" fill="#713f12">ESP32-2432S028R (CYD 2.8" TFT)</text>
+          <text x="50" y="76" font-size="11" fill="#854d0e">Tampak Belakang — Port CN1 (I2C Custom: SDA=27, SCL=22)</text>
+
+          <rect x="50" y="94" width="145" height="110" rx="8" fill="#1e293b" stroke="#0f172a" stroke-width="1.5"/>
+          <text x="122" y="138" text-anchor="middle" font-size="13" font-weight="700" fill="#38bdf8">ESP32-WROOM-32</text>
+          <text x="122" y="158" text-anchor="middle" font-size="10" fill="#cbd5e1">Wire.begin(27, 22)</text>
+          <text x="122" y="174" text-anchor="middle" font-size="10" fill="#cbd5e1">Alamat I2C: 0x44</text>
+          <rect x="50" y="218" width="90" height="36" rx="6" fill="#cbd5e1" stroke="#64748b"/>
+          <text x="95" y="240" text-anchor="middle" font-size="11" font-weight="700" fill="#334155">USB 5V Power</text>
+
+          <rect x="235" y="96" width="108" height="148" rx="8" fill="#fff" stroke="#475569" stroke-width="2"/>
+          <text x="289" y="114" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">Port CN1</text>
+
+          <circle cx="332" cy="138" r="6" fill="#0f172a"/>
+          <text x="320" y="142" text-anchor="end" font-size="12" font-weight="700" fill="#0f172a">GND</text>
+
+          <circle cx="332" cy="168" r="6" fill="#0284c7"/>
+          <text x="320" y="172" text-anchor="end" font-size="12" font-weight="700" fill="#0369a1">IO22 (SCL)</text>
+
+          <circle cx="332" cy="198" r="6" fill="#d97706"/>
+          <text x="320" y="202" text-anchor="end" font-size="12" font-weight="700" fill="#b45309">IO27 (SDA)</text>
+
+          <circle cx="332" cy="228" r="6" fill="#dc2626"/>
+          <text x="320" y="232" text-anchor="end" font-size="12" font-weight="700" fill="#b91c1c">3.3V</text>
+
+          <!-- SHT31 Module -->
+          <rect x="595" y="74" width="225" height="184" rx="12" fill="#e0f2fe" stroke="#0369a1" stroke-width="2"/>
+          <rect x="662" y="92" width="136" height="92" rx="6" fill="#ffffff" stroke="#7dd3fc" stroke-width="1.5"/>
+          <text x="730" y="135" text-anchor="middle" font-size="16" font-weight="800" fill="#0369a1">SHT31-D</text>
+          <text x="730" y="155" text-anchor="middle" font-size="11" fill="#475569">Sensor I2C Presisi</text>
+          <text x="730" y="170" text-anchor="middle" font-size="10" fill="#64748b">±0.3°C / ±2% RH</text>
+
+          <circle cx="610" cy="138" r="6" fill="#0f172a"/>
+          <text x="622" y="142" font-size="12" font-weight="700" fill="#0f172a">GND</text>
+
+          <circle cx="610" cy="168" r="6" fill="#0284c7"/>
+          <text x="622" y="172" font-size="12" font-weight="700" fill="#0369a1">SCL</text>
+
+          <circle cx="610" cy="198" r="6" fill="#d97706"/>
+          <text x="622" y="202" font-size="12" font-weight="700" fill="#b45309">SDA</text>
+
+          <circle cx="610" cy="228" r="6" fill="#dc2626"/>
+          <text x="622" y="232" font-size="12" font-weight="700" fill="#b91c1c">VIN (3.3V)</text>
+
+          <!-- Wires -->
+          <path d="M 338 138 L 604 138" stroke="#0f172a" stroke-width="3.5" fill="none"/>
+          <path d="M 338 168 L 604 168" stroke="#0284c7" stroke-width="3.5" fill="none"/>
+          <path d="M 338 198 L 604 198" stroke="#d97706" stroke-width="3.5" fill="none"/>
+          <path d="M 338 228 L 604 228" stroke="#dc2626" stroke-width="3.5" fill="none"/>
+
+          <rect x="428" y="124" width="84" height="20" rx="4" fill="#fff" stroke="#cbd5e1"/>
+          <text x="470" y="138" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">Hitam (GND)</text>
+          <rect x="424" y="154" width="92" height="20" rx="4" fill="#fff" stroke="#bae6fd"/>
+          <text x="470" y="168" text-anchor="middle" font-size="11" font-weight="700" fill="#0369a1">Biru (SCL 22)</text>
+          <rect x="420" y="184" width="100" height="20" rx="4" fill="#fff" stroke="#fde68a"/>
+          <text x="470" y="198" text-anchor="middle" font-size="11" font-weight="700" fill="#b45309">Kuning (SDA 27)</text>
+          <rect x="428" y="214" width="84" height="20" rx="4" fill="#fff" stroke="#fecaca"/>
+          <text x="470" y="228" text-anchor="middle" font-size="11" font-weight="700" fill="#b91c1c">Merah (3.3V)</text>
+        </svg>
+      </div>
+
+      <table>
+        <thead><tr><th>Pin CYD (Port CN1)</th><th>Pin Modul SHT31</th><th>Warna Kabel</th><th>Keterangan</th></tr></thead>
+        <tbody>
+          <tr><td><code>3.3V</code></td><td><code>VIN / VCC</code></td><td>Merah</td><td>Power 3.3V</td></tr>
+          <tr><td><code>GND</code></td><td><code>GND</code></td><td>Hitam</td><td>Ground bersama</td></tr>
+          <tr><td><code>IO27</code></td><td><code>SDA</code></td><td>Kuning</td><td>I2C Data (dikonfigurasi lewat <code>Wire.begin(27, 22)</code>)</td></tr>
+          <tr><td><code>IO22</code></td><td><code>SCL</code></td><td>Biru</td><td>I2C Clock</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- ==================== SKEMA 2A: DEVKIT + DHT22 ==================== -->
+    <section class="scheme" id="dev-dht22">
+      <div class="scheme-head">
+        <div>
+          <h2>Varian 2A: ESP32 Standalone (DevKit V1) + Sensor DHT22</h2>
+          <div class="sub">Firmware: <code>firmware/esp32_standalone/</code> &bull; Aktifkan <code>#define SENSOR_TYPE_DHT22</code> di <code>config.h</code></div>
+        </div>
+        <span class="badge badge-blue">Tanpa Layar (Headless Node)</span>
+      </div>
+
+      <div class="svg-box">
+        <svg viewBox="0 0 860 320" xmlns="http://www.w3.org/2000/svg">
+          <rect x="0" y="0" width="860" height="320" fill="#fcfdff"/>
+          <!-- ESP32 DevKit -->
+          <rect x="40" y="34" width="310" height="248" rx="14" fill="#1e293b" stroke="#0f172a" stroke-width="2.5"/>
+          <text x="60" y="64" font-size="15" font-weight="700" fill="#fff">ESP32 DevKit V1 (30/38-Pin)</text>
+          <text x="60" y="82" font-size="11" fill="#94a3b8">Node Sensor Hemat Biaya tanpa Layar</text>
+
+          <!-- Built-in parts -->
+          <rect x="60" y="102" width="135" height="62" rx="6" fill="#334155" stroke="#475569"/>
+          <text x="127" y="128" text-anchor="middle" font-size="11" font-weight="700" fill="#38bdf8">LED Status (GPIO 2)</text>
+          <text x="127" y="146" text-anchor="middle" font-size="10" fill="#cbd5e1">Kedip 1x = Upload OK</text>
+
+          <rect x="60" y="178" width="135" height="58" rx="6" fill="#334155" stroke="#475569"/>
+          <text x="127" y="202" text-anchor="middle" font-size="11" font-weight="700" fill="#fbbf24">Tombol BOOT (GPIO 0)</text>
+          <text x="127" y="220" text-anchor="middle" font-size="10" fill="#cbd5e1">Tahan 3 dtk = Portal WiFi</text>
+
+          <!-- Right Pin Header -->
+          <rect x="230" y="102" width="102" height="142" rx="8" fill="#0f172a" stroke="#475569"/>
+          <circle cx="320" cy="134" r="6" fill="#dc2626"/>
+          <text x="308" y="138" text-anchor="end" font-size="12" font-weight="700" fill="#f87171">3V3</text>
+
+          <circle cx="320" cy="174" r="6" fill="#d97706"/>
+          <text x="308" y="178" text-anchor="end" font-size="12" font-weight="700" fill="#fbbf24">GPIO 4</text>
+
+          <circle cx="320" cy="214" r="6" fill="#94a3b8"/>
+          <text x="308" y="218" text-anchor="end" font-size="12" font-weight="700" fill="#e2e8f0">GND</text>
+
+          <!-- DHT22 -->
+          <rect x="595" y="76" width="225" height="178" rx="12" fill="#f1f5f9" stroke="#334155" stroke-width="2"/>
+          <rect x="662" y="96" width="136" height="90" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+          <text x="730" y="138" text-anchor="middle" font-size="16" font-weight="800" fill="#0f766e">DHT22</text>
+          <text x="730" y="158" text-anchor="middle" font-size="11" fill="#64748b">Modul 3-Pin</text>
+
+          <circle cx="610" cy="134" r="6" fill="#dc2626"/>
+          <text x="622" y="138" font-size="12" font-weight="700" fill="#b91c1c">VCC (+)</text>
+
+          <circle cx="610" cy="174" r="6" fill="#d97706"/>
+          <text x="622" y="178" font-size="12" font-weight="700" fill="#b45309">DATA</text>
+
+          <circle cx="610" cy="214" r="6" fill="#0f172a"/>
+          <text x="622" y="218" font-size="12" font-weight="700" fill="#0f172a">GND (-)</text>
+
+          <!-- Wires -->
+          <path d="M 326 134 L 604 134" stroke="#dc2626" stroke-width="3.5" fill="none"/>
+          <path d="M 326 174 L 604 174" stroke="#d97706" stroke-width="3.5" fill="none"/>
+          <path d="M 326 214 L 604 214" stroke="#0f172a" stroke-width="3.5" fill="none"/>
+
+          <rect x="424" y="120" width="90" height="20" rx="4" fill="#fff" stroke="#fecaca"/>
+          <text x="469" y="134" text-anchor="middle" font-size="11" font-weight="700" fill="#b91c1c">Merah (3.3V)</text>
+          <rect x="420" y="160" width="98" height="20" rx="4" fill="#fff" stroke="#fde68a"/>
+          <text x="469" y="174" text-anchor="middle" font-size="11" font-weight="700" fill="#b45309">Kuning (GPIO 4)</text>
+          <rect x="424" y="200" width="90" height="20" rx="4" fill="#fff" stroke="#cbd5e1"/>
+          <text x="469" y="214" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">Hitam (GND)</text>
+        </svg>
+      </div>
+
+      <table>
+        <thead><tr><th>Pin ESP32 DevKit V1</th><th>Pin Modul DHT22</th><th>Warna Kabel</th><th>Keterangan</th></tr></thead>
+        <tbody>
+          <tr><td><code>3V3</code></td><td><code>VCC / +</code></td><td>Merah</td><td>Jangan hubungkan ke pin VIN 5V</td></tr>
+          <tr><td><code>D4 (GPIO 4)</code></td><td><code>DATA / OUT</code></td><td>Kuning</td><td>Pin input/output stabil untuk sensor 1-wire</td></tr>
+          <tr><td><code>GND</code></td><td><code>GND / -</code></td><td>Hitam</td><td>Ground bersama</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <!-- ==================== SKEMA 2B: DEVKIT + SHT31 ==================== -->
+    <section class="scheme" id="dev-sht31">
+      <div class="scheme-head">
+        <div>
+          <h2>Varian 2B: ESP32 Standalone (DevKit V1) + Sensor SHT31 (I2C)</h2>
+          <div class="sub">Firmware: <code>firmware/esp32_standalone/</code> &bull; Aktifkan <code>#define SENSOR_TYPE_SHT31</code> di <code>config.h</code></div>
+        </div>
+        <span class="badge badge-blue">I2C Default (GPIO 21 / 22)</span>
+      </div>
+
+      <div class="svg-box">
+        <svg viewBox="0 0 860 320" xmlns="http://www.w3.org/2000/svg">
+          <rect x="0" y="0" width="860" height="320" fill="#fcfdff"/>
+          <!-- ESP32 DevKit -->
+          <rect x="40" y="34" width="310" height="248" rx="14" fill="#1e293b" stroke="#0f172a" stroke-width="2.5"/>
+          <text x="60" y="64" font-size="15" font-weight="700" fill="#fff">ESP32 DevKit V1 (30/38-Pin)</text>
+          <text x="60" y="82" font-size="11" fill="#94a3b8">Node Presisi Tinggi (I2C Hardware Default)</text>
+
+          <rect x="60" y="102" width="135" height="62" rx="6" fill="#334155" stroke="#475569"/>
+          <text x="127" y="128" text-anchor="middle" font-size="11" font-weight="700" fill="#38bdf8">LED Status (GPIO 2)</text>
+          <text x="127" y="146" text-anchor="middle" font-size="10" fill="#cbd5e1">Nyala terus = Portal</text>
+
+          <rect x="60" y="178" width="135" height="58" rx="6" fill="#334155" stroke="#475569"/>
+          <text x="127" y="202" text-anchor="middle" font-size="11" font-weight="700" fill="#fbbf24">Tombol BOOT (GPIO 0)</text>
+          <text x="127" y="220" text-anchor="middle" font-size="10" fill="#cbd5e1">Tahan 3 dtk = Portal WiFi</text>
+
+          <rect x="224" y="96" width="108" height="156" rx="8" fill="#0f172a" stroke="#475569"/>
+          <circle cx="320" cy="126" r="6" fill="#dc2626"/>
+          <text x="308" y="130" text-anchor="end" font-size="12" font-weight="700" fill="#f87171">3V3</text>
+
+          <circle cx="320" cy="158" r="6" fill="#d97706"/>
+          <text x="308" y="162" text-anchor="end" font-size="12" font-weight="700" fill="#fbbf24">GPIO 21</text>
+
+          <circle cx="320" cy="190" r="6" fill="#0284c7"/>
+          <text x="308" y="194" text-anchor="end" font-size="12" font-weight="700" fill="#38bdf8">GPIO 22</text>
+
+          <circle cx="320" cy="222" r="6" fill="#94a3b8"/>
+          <text x="308" y="226" text-anchor="end" font-size="12" font-weight="700" fill="#e2e8f0">GND</text>
+
+          <!-- SHT31 -->
+          <rect x="595" y="76" width="225" height="184" rx="12" fill="#e0f2fe" stroke="#0369a1" stroke-width="2"/>
+          <rect x="662" y="96" width="136" height="90" rx="6" fill="#ffffff" stroke="#7dd3fc"/>
+          <text x="730" y="138" text-anchor="middle" font-size="16" font-weight="800" fill="#0369a1">SHT31-D</text>
+          <text x="730" y="158" text-anchor="middle" font-size="11" fill="#475569">Alamat 0x44</text>
+
+          <circle cx="610" cy="126" r="6" fill="#dc2626"/>
+          <text x="622" y="130" font-size="12" font-weight="700" fill="#b91c1c">VIN</text>
+
+          <circle cx="610" cy="158" r="6" fill="#d97706"/>
+          <text x="622" y="162" font-size="12" font-weight="700" fill="#b45309">SDA</text>
+
+          <circle cx="610" cy="190" r="6" fill="#0284c7"/>
+          <text x="622" y="194" font-size="12" font-weight="700" fill="#0369a1">SCL</text>
+
+          <circle cx="610" cy="222" r="6" fill="#0f172a"/>
+          <text x="622" y="226" font-size="12" font-weight="700" fill="#0f172a">GND</text>
+
+          <!-- Wires -->
+          <path d="M 326 126 L 604 126" stroke="#dc2626" stroke-width="3.5" fill="none"/>
+          <path d="M 326 158 L 604 158" stroke="#d97706" stroke-width="3.5" fill="none"/>
+          <path d="M 326 190 L 604 190" stroke="#0284c7" stroke-width="3.5" fill="none"/>
+          <path d="M 326 222 L 604 222" stroke="#0f172a" stroke-width="3.5" fill="none"/>
+
+          <rect x="424" y="112" width="90" height="20" rx="4" fill="#fff" stroke="#fecaca"/>
+          <text x="469" y="126" text-anchor="middle" font-size="11" font-weight="700" fill="#b91c1c">Merah (3.3V)</text>
+          <rect x="418" y="144" width="102" height="20" rx="4" fill="#fff" stroke="#fde68a"/>
+          <text x="469" y="158" text-anchor="middle" font-size="11" font-weight="700" fill="#b45309">Kuning (SDA 21)</text>
+          <rect x="424" y="176" width="90" height="20" rx="4" fill="#fff" stroke="#bae6fd"/>
+          <text x="469" y="190" text-anchor="middle" font-size="11" font-weight="700" fill="#0369a1">Biru (SCL 22)</text>
+          <rect x="424" y="208" width="90" height="20" rx="4" fill="#fff" stroke="#cbd5e1"/>
+          <text x="469" y="222" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">Hitam (GND)</text>
+        </svg>
+      </div>
+
+      <table>
+        <thead><tr><th>Pin ESP32 DevKit V1</th><th>Pin Modul SHT31</th><th>Warna Kabel</th><th>Keterangan</th></tr></thead>
+        <tbody>
+          <tr><td><code>3V3</code></td><td><code>VIN / VCC</code></td><td>Merah</td><td>Power 3.3V</td></tr>
+          <tr><td><code>D21 (GPIO 21)</code></td><td><code>SDA</code></td><td>Kuning</td><td>I2C Data default ESP32</td></tr>
+          <tr><td><code>D22 (GPIO 22)</code></td><td><code>SCL</code></td><td>Biru</td><td>I2C Clock default ESP32</td></tr>
+          <tr><td><code>GND</code></td><td><code>GND</code></td><td>Hitam</td><td>Ground bersama</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <div class="warn-box">
+      <strong>Tips Pemasangan Fisik agar Pembacaan Akurat:</strong>
+      <ul style="margin-left:18px;margin-top:6px;">
+        <li>Jauhkan sensor DHT22 / SHT31 minimal <strong>3–5 cm dari body ESP32 dan layar TFT</strong> (gunakan kabel pendek 10–30 cm) agar panas dari chip ESP32 / backlight layar tidak menaikkan pembacaan suhu hingga +1–2°C.</li>
+        <li>Gunakan adaptor USB <strong>5V minimal 1A</strong> (2A disarankan untuk varian Layar Sentuh CYD) yang stabil agar WiFi tidak sering putus.</li>
+        <li>Untuk varian CYD, konektor <strong>CN1</strong> memakai socket <strong>JST MX 1.25mm 4-pin</strong> (biasanya sudah disertakan kabel bawaan dalam paket pembelian CYD).</li>
+      </ul>
+    </div>
+  </div>
+
+  <script>
+    const buttons = document.querySelectorAll('.tab-btn');
+    const schemes = document.querySelectorAll('.scheme');
+    const wrap = document.getElementById('appWrap');
+
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        buttons.forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        const target = btn.dataset.target;
+        if (target === 'ALL') {
+          wrap.classList.add('show-all');
+        } else {
+          wrap.classList.remove('show-all');
+          schemes.forEach((s) => s.classList.toggle('active', s.id === target));
+        }
+      });
+    });
+  </script>
+</body>
+</html>
