@@ -1,0 +1,55 @@
+<svg viewBox="0 0 860 320" xmlns="http://www.w3.org/2000/svg" width="860" height="320" font-family="Inter, Segoe UI, Arial, sans-serif">
+  <rect width="860" height="320" fill="#ffffff"/>
+  <rect x="0" y="0" width="860" height="320" fill="#fcfdff"/>
+  <!-- ESP32 DevKit -->
+  <rect x="40" y="34" width="310" height="248" rx="14" fill="#1e293b" stroke="#0f172a" stroke-width="2.5"/>
+  <text x="60" y="64" font-size="15" font-weight="700" fill="#fff">ESP32 DevKit V1 (30/38-Pin)</text>
+  <text x="60" y="82" font-size="11" fill="#94a3b8">Node Sensor Hemat Biaya tanpa Layar</text>
+
+  <!-- Built-in parts -->
+  <rect x="60" y="102" width="135" height="62" rx="6" fill="#334155" stroke="#475569"/>
+  <text x="127" y="128" text-anchor="middle" font-size="11" font-weight="700" fill="#38bdf8">LED Status (GPIO 2)</text>
+  <text x="127" y="146" text-anchor="middle" font-size="10" fill="#cbd5e1">Kedip 1x = Upload OK</text>
+
+  <rect x="60" y="178" width="135" height="58" rx="6" fill="#334155" stroke="#475569"/>
+  <text x="127" y="202" text-anchor="middle" font-size="11" font-weight="700" fill="#fbbf24">Tombol BOOT (GPIO 0)</text>
+  <text x="127" y="220" text-anchor="middle" font-size="10" fill="#cbd5e1">Tahan 3 dtk = Portal WiFi</text>
+
+  <!-- Right Pin Header -->
+  <rect x="230" y="102" width="102" height="142" rx="8" fill="#0f172a" stroke="#475569"/>
+  <circle cx="320" cy="134" r="6" fill="#dc2626"/>
+  <text x="308" y="138" text-anchor="end" font-size="12" font-weight="700" fill="#f87171">3V3</text>
+
+  <circle cx="320" cy="174" r="6" fill="#d97706"/>
+  <text x="308" y="178" text-anchor="end" font-size="12" font-weight="700" fill="#fbbf24">GPIO 4</text>
+
+  <circle cx="320" cy="214" r="6" fill="#94a3b8"/>
+  <text x="308" y="218" text-anchor="end" font-size="12" font-weight="700" fill="#e2e8f0">GND</text>
+
+  <!-- DHT22 -->
+  <rect x="595" y="76" width="225" height="178" rx="12" fill="#f1f5f9" stroke="#334155" stroke-width="2"/>
+  <rect x="685" y="96" width="113" height="90" rx="6" fill="#ffffff" stroke="#94a3b8"/>
+  <text x="741" y="138" text-anchor="middle" font-size="16" font-weight="800" fill="#0f766e">DHT22</text>
+  <text x="741" y="158" text-anchor="middle" font-size="11" fill="#64748b">Modul 3-Pin</text>
+
+  <circle cx="610" cy="134" r="6" fill="#dc2626"/>
+  <text x="622" y="138" font-size="12" font-weight="700" fill="#b91c1c">VCC (+)</text>
+
+  <circle cx="610" cy="174" r="6" fill="#d97706"/>
+  <text x="622" y="178" font-size="12" font-weight="700" fill="#b45309">DATA</text>
+
+  <circle cx="610" cy="214" r="6" fill="#0f172a"/>
+  <text x="622" y="218" font-size="12" font-weight="700" fill="#0f172a">GND (-)</text>
+
+  <!-- Wires -->
+  <path d="M 326 134 L 604 134" stroke="#dc2626" stroke-width="3.5" fill="none"/>
+  <path d="M 326 174 L 604 174" stroke="#d97706" stroke-width="3.5" fill="none"/>
+  <path d="M 326 214 L 604 214" stroke="#0f172a" stroke-width="3.5" fill="none"/>
+
+  <rect x="424" y="120" width="90" height="20" rx="4" fill="#fff" stroke="#fecaca"/>
+  <text x="469" y="134" text-anchor="middle" font-size="11" font-weight="700" fill="#b91c1c">Merah (3.3V)</text>
+  <rect x="420" y="160" width="98" height="20" rx="4" fill="#fff" stroke="#fde68a"/>
+  <text x="469" y="174" text-anchor="middle" font-size="11" font-weight="700" fill="#b45309">Kuning (GPIO 4)</text>
+  <rect x="424" y="200" width="90" height="20" rx="4" fill="#fff" stroke="#cbd5e1"/>
+  <text x="469" y="214" text-anchor="middle" font-size="11" font-weight="700" fill="#0f172a">Hitam (GND)</text>
+</svg>
