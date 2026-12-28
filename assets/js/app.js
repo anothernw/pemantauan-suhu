@@ -32,7 +32,8 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   function formatAgo(sec) {
@@ -49,11 +50,17 @@
     return 'Perangkat Lain';
   }
 
+  const csrfToken = $('meta[name="csrf-token"]').content;
+
   async function api(url, options = {}) {
     const res = await fetch(url, {
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken, ...(options.headers || {}) },
       ...options,
     });
+    if (res.status === 401) {
+      window.location.href = 'login.php';
+      throw new Error('Sesi berakhir. Silakan login kembali.');
+    }
     const data = await res.json().catch(() => ({ ok: false, error: 'Respons server bukan JSON valid.' }));
     if (!res.ok || data.ok === false) {
       const err = new Error(data.error || `HTTP ${res.status}`);
@@ -124,7 +131,7 @@
         banner.innerHTML = `
           <div class="alert-banner">
             <div>
-              <div class="alert-banner-title">Peringatan Ambang Batas Aktif!</div>
+              <div class="alert-banner-title">Peringatan Aktif!</div>
               <div class="alert-banner-text">${esc(first.message)}${esc(extra)}</div>
             </div>
             <button class="btn btn-danger btn-sm" id="btnGoAlerts">Lihat Semua Alert</button>
@@ -156,15 +163,17 @@
 
     grid.innerHTML = rooms.map((r) => {
       const st = r.status;
-      const cardClass = st.overall === 'ALERT' ? 'state-alert' : (!st.is_online ? 'state-offline' : '');
+      const cardClass = ['ALERT', 'SENSOR_ERROR'].includes(st.overall) ? 'state-alert' : (!st.is_online ? 'state-offline' : '');
       const statusBadge = st.is_online
-        ? (st.overall === 'ALERT'
+        ? (st.overall === 'SENSOR_ERROR'
+          ? '<span class="pill pill-red">SENSOR ERROR</span>'
+          : st.overall === 'ALERT'
           ? '<span class="pill pill-red">PERINGATAN</span>'
           : '<span class="pill pill-green">ONLINE &bull; NORMAL</span>')
         : '<span class="pill pill-gray">OFFLINE</span>';
 
-      const tempText = r.last_temp !== null ? `${r.last_temp.toFixed(1)}°C` : '--';
-      const humiText = r.last_humi !== null ? `${r.last_humi.toFixed(1)}%` : '--';
+      const tempText = st.sensor_ok && r.last_temp !== null ? `${r.last_temp.toFixed(1)}°C` : '--';
+      const humiText = st.sensor_ok && r.last_humi !== null ? `${r.last_humi.toFixed(1)}%` : '--';
 
       const tempWarn = st.temp_status === 'HIGH' || st.temp_status === 'LOW';
       const humiWarn = st.humi_status === 'HIGH' || st.humi_status === 'LOW';
@@ -184,7 +193,7 @@
           <div class="room-header">
             <div>
               <div class="room-name">${esc(r.name)}</div>
-              <div class="room-code">${esc(r.code)} &bull; ${esc(r.sensor_type)}</div>
+              <div class="room-code">${esc(r.code)} &bull; ${esc(r.sensor_type)}${r.is_simulated ? ' &bull; <strong>SIMULASI</strong>' : ''}</div>
             </div>
             ${statusBadge}
           </div>
@@ -241,6 +250,11 @@
       $('#statTemp').textContent = st.count ? `${st.temp_min}° / ${st.temp_avg}° / ${st.temp_max}°C` : '-';
       $('#statHumi').textContent = st.count ? `${st.humi_min}% / ${st.humi_avg}% / ${st.humi_max}%` : '-';
       $('#statCount').textContent = st.count;
+      const notice = $('#historyNotice');
+      notice.style.display = data.truncated ? 'block' : 'none';
+      notice.textContent = data.truncated
+        ? `Grafik memuat ${data.rows.length} data terbaru dari ${st.count}. Persempit tanggal atau pilih satu ruangan.`
+        : '';
 
       renderHistoryTable(mode, data.rows);
       renderHistoryChart(mode, data.rows);
@@ -274,7 +288,7 @@
         ? rows.slice().reverse().slice(0, 200).map((r) => `
             <tr>
               <td>${esc(r.recorded_at)}</td>
-              <td>${esc(r.room_name)}</td>
+              <td>${esc(r.room_name)}${Number(r.is_simulated) ? ' (simulasi)' : ''}</td>
               <td>${Number(r.temperature).toFixed(1)} °C</td>
               <td>${Number(r.humidity).toFixed(1)} %</td>
               <td>${r.rssi !== null ? `${r.rssi} dBm` : '-'}</td>
@@ -293,49 +307,90 @@
       state.chart.destroy();
     }
 
-    const ordered = mode === 'scheduled' ? rows.slice().reverse() : rows;
-    const labels = ordered.map((r) => mode === 'scheduled'
-      ? `${r.log_date} ${r.schedule_slot} (${r.room_code})`
-      : `${(r.recorded_at || '').slice(5, 16)} (${r.room_code})`);
-    const tempSeries = ordered.map((r) => Number(r.temperature));
-    const humiSeries = ordered.map((r) => Number(r.humidity));
+    const toMs = (str) => new Date(str.replace(' ', 'T')).getTime();
+    const colors = ['#0f766e', '#c2410c', '#6d28d9', '#0284c7', '#be185d', '#4d7c0f', '#92400e', '#334155'];
+    const maxGap = Math.max(15, 3 * (Number(state.settings.log_interval_min) || 5)) * 60000;
+
+    const byRoom = new Map();
+    rows.forEach((r) => {
+      if (!byRoom.has(r.room_id)) byRoom.set(r.room_id, { name: r.room_name, points: [] });
+      const x = toMs(mode === 'scheduled' ? `${r.log_date} ${r.schedule_slot}:00` : r.recorded_at);
+      byRoom.get(r.room_id).points.push({ x, t: Number(r.temperature), h: Number(r.humidity) });
+    });
+
+    const multi = byRoom.size > 1;
+    const datasets = [];
+    [...byRoom.values()].forEach((room, i) => {
+      const temp = [];
+      const humi = [];
+      let last = null;
+      room.points.sort((a, b) => a.x - b.x).forEach((p) => {
+        // Putuskan garis saat perangkat lama tidak mengirim data
+        if (mode === 'readings' && last !== null && p.x - last > maxGap) {
+          temp.push({ x: last + 1, y: null });
+          humi.push({ x: last + 1, y: null });
+        }
+        temp.push({ x: p.x, y: p.t });
+        humi.push({ x: p.x, y: p.h });
+        last = p.x;
+      });
+      const color = colors[i % colors.length];
+      const base = { borderWidth: 2, tension: 0, pointRadius: room.points.length > 100 ? 0 : 3 };
+      datasets.push({
+        ...base,
+        label: multi ? `${room.name} (°C)` : 'Suhu (°C)',
+        data: temp,
+        borderColor: color,
+        backgroundColor: color,
+        yAxisID: 'yTemp',
+      });
+      datasets.push({
+        ...base,
+        label: multi ? `${room.name} (%)` : 'Kelembaban (%)',
+        data: humi,
+        borderColor: multi ? color : '#0284c7',
+        backgroundColor: multi ? color : '#0284c7',
+        borderDash: [5, 4],
+        yAxisID: 'yHumi',
+        hidden: multi, // klik legenda untuk menampilkan
+      });
+    });
+
+    const fmtTime = (ms) => new Date(ms).toLocaleString('id-ID', {
+      day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+    });
 
     state.chart = new Chart(canvas, {
       type: 'line',
-      data: {
-        labels,
-        datasets: [
-          {
-            label: 'Suhu (°C)',
-            data: tempSeries,
-            borderColor: '#0f766e',
-            backgroundColor: 'rgba(15, 118, 110, 0.12)',
-            tension: 0.3,
-            yAxisID: 'yTemp',
-          },
-          {
-            label: 'Kelembaban (%)',
-            data: humiSeries,
-            borderColor: '#0284c7',
-            backgroundColor: 'rgba(2, 132, 199, 0.10)',
-            tension: 0.3,
-            yAxisID: 'yHumi',
-          },
-        ],
-      },
+      data: { datasets },
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        interaction: { mode: 'index', intersect: false },
+        animation: false,
+        interaction: { mode: 'nearest', axis: 'x', intersect: false },
+        plugins: { tooltip: { callbacks: { title: (items) => (items.length ? fmtTime(items[0].parsed.x) : '') } } },
         scales: {
+          x: { type: 'linear', ticks: { maxTicksLimit: 8, maxRotation: 0, callback: (v) => fmtTime(v) } },
           yTemp: { type: 'linear', position: 'left', title: { display: true, text: 'Suhu (°C)' } },
-          yHumi: { type: 'linear', position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'Kelembaban (%)' } },
+          yHumi: {
+            type: 'linear', position: 'right', display: 'auto',
+            grid: { drawOnChartArea: false }, title: { display: true, text: 'Kelembaban (%)' },
+          },
         },
       },
     });
   }
 
   // ================= ALERTS =================
+  const alertLabels = {
+    'TEMPERATURE:HIGH': 'Suhu tinggi',
+    'TEMPERATURE:LOW': 'Suhu rendah',
+    'HUMIDITY:HIGH': 'Kelembaban tinggi',
+    'HUMIDITY:LOW': 'Kelembaban rendah',
+    'CONNECTION:OFFLINE': 'Perangkat offline',
+    'SENSOR:ERROR': 'Sensor rusak',
+  };
+
   async function loadAlerts() {
     const status = $('#alertFilter').value || 'all';
     try {
@@ -346,15 +401,15 @@
             <tr>
               <td>${esc(a.created_at)}</td>
               <td><strong>${esc(a.room_name)}</strong></td>
-              <td>${esc(a.metric)} (${esc(a.alert_type)})</td>
-              <td>${Number(a.measured_value).toFixed(1)} / batas ${Number(a.threshold_value).toFixed(1)}</td>
+              <td>${esc(alertLabels[`${a.metric}:${a.alert_type}`] || a.metric)}</td>
+              <td>${a.measured_value !== null ? `${Number(a.measured_value).toFixed(1)} / batas ${Number(a.threshold_value).toFixed(1)}` : '-'}</td>
               <td>${esc(a.message)}</td>
-              <td>${a.is_acknowledged == 1
-                ? '<span class="pill pill-green">Selesai</span>'
-                : '<span class="pill pill-red">Aktif</span>'}</td>
+              <td>${a.resolved_at
+                ? `<span class="pill pill-green">Normal</span><div style="font-size:11px;color:var(--text-muted);">${esc(a.resolved_at)}</div>`
+                : '<span class="pill pill-red">Berlangsung</span>'}</td>
               <td>${a.is_acknowledged == 0
-                ? `<button class="btn btn-secondary btn-sm" data-ack="${a.id}">Tandai Selesai</button>`
-                : '-'}</td>
+                ? `<button class="btn btn-secondary btn-sm" data-ack="${a.id}">Tandai Dilihat</button>`
+                : 'Dilihat'}</td>
             </tr>
           `).join('')
         : '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);">Tidak ada data peringatan.</td></tr>';
@@ -362,7 +417,7 @@
       body.querySelectorAll('[data-ack]').forEach((btn) => {
         btn.addEventListener('click', async () => {
           await api('api/alerts.php', { method: 'POST', body: JSON.stringify({ id: Number(btn.dataset.ack) }) });
-          showToast('Peringatan ditandai selesai.');
+          showToast('Peringatan ditandai dilihat.');
           loadAlerts();
           loadDashboard();
         });
@@ -376,7 +431,7 @@
   $('#btnAckAll').addEventListener('click', async () => {
     try {
       await api('api/alerts.php', { method: 'POST', body: JSON.stringify({ action: 'ack_all' }) });
-      showToast('Semua peringatan aktif ditandai selesai.');
+      showToast('Semua peringatan ditandai dilihat.');
       loadAlerts();
       loadDashboard();
     } catch (err) {
@@ -534,7 +589,7 @@
 
   // Set default tanggal hari ini dan 7 hari terakhir
   const today = new Date();
-  const fmtDate = (d) => d.toISOString().slice(0, 10);
+  const fmtDate = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
   const weekAgo = new Date(today.getTime() - 6 * 86400000);
 
   $('#histFrom').value = fmtDate(weekAgo);

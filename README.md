@@ -14,9 +14,18 @@ Produk mandiri (*standalone*) pemantauan suhu dan kelembaban multi-ruangan secar
 - **Web Dashboard Lengkap**:
   - Pemantauan **Realtime** semua ruangan + status **Online/Offline**, kekuatan sinyal WiFi (RSSI), dan info varian/sensor.
   - **Grafik Tren & Riwayat** (Log berkala per interval + Log jadwal tetap mis. `08:00` & `14:00`).
-  - **Manajemen Ruangan & Ambang Batas (Min/Max)** dengan peringatan (**Alert**) otomatis anti-spam.
+  - **Manajemen Ruangan & Ambang Batas (Min/Max)** dengan peringatan (**Alert**) otomatis: suhu/kelembaban di luar batas, perangkat offline, dan sensor rusak. Alert ditutup sendiri saat kondisi normal kembali.
   - **Ekspor Laporan** ke **Excel / CSV (UTF-8)** dan **Halaman Cetak / PDF** formal dengan kolom tanda tangan.
   - **Wiring Diagram SVG Interaktif** terintegrasi langsung di dalam aplikasi.
+
+---
+
+## Perilaku Penting
+
+- **Server/WiFi mati**: ESP32 menyimpan 1 data tiap 5 menit di RAM (maks. 48 jam) dan mengirimnya saat tersambung lagi. Data ini hilang bila ESP32 ikut mati listrik.
+- **Log berkala** dicatat tiap interval, ditambah saat status berubah atau lonjakan memburuk.
+- **Alert offline** diperiksa saat dashboard terbuka, saat perangkat lain mengirim data, atau oleh Task Scheduler. Aktifkan Task Scheduler bila hanya ada satu perangkat.
+- **Alert hanya tampil di dashboard**; belum ada notifikasi ke HP.
 
 ---
 
@@ -25,13 +34,17 @@ Produk mandiri (*standalone*) pemantauan suhu dan kelembaban multi-ruangan secar
 ```text
 pemantauan-suhu/
 ├── index.php                       # Web Dashboard utama
+├── login.php / logout.php          # Login dashboard & pembuatan akun admin pertama
 ├── report_print.php                # Halaman cetak laporan formal / Save as PDF
 ├── config/
+│   ├── auth.php                    # Sesi login, CSRF, pembatasan akses
+│   ├── alerts.php                  # Buka/tutup alert otomatis
 │   ├── config.php                  # Koneksi PDO MySQL & helper aplikasi
-│   └── config.example.php          # Template konfigurasi database
+│   └── config.example.php          # Contoh config.local.php (kredensial database server)
 ├── database/
 │   ├── schema.sql                  # Skema tabel MySQL + data awal ruangan
-│   └── install.php                 # Installer database otomatis (Web / CLI)
+│   ├── install.php                 # Installer & pembaruan database (Web di PC server / CLI)
+│   └── reset_password.php          # Ganti password lewat terminal
 ├── api/
 │   ├── ingest.php                  # Endpoint penerima data JSON dari ESP32
 │   ├── dashboard.php               # Data realtime dashboard & ringkasan KPI
@@ -45,7 +58,8 @@ pemantauan-suhu/
 │   └── record_schedule.php         # Script Windows Task Scheduler / Cron jadwal
 ├── assets/
 │   ├── css/app.css                 # Styling responsif (berjalan penuh offline)
-│   └── js/app.js                   # Logika dashboard interaktif & Chart.js
+│   ├── js/app.js                   # Logika dashboard interaktif
+│   └── vendor/                     # Chart.js 4.4.3 (lokal, tanpa internet)
 ├── firmware/
 │   ├── esp32_touchscreen/          # Varian A: ESP32-2432S028R (CYD 2.8" Touch)
 │   │   ├── esp32_touchscreen.ino
@@ -66,6 +80,6 @@ pemantauan-suhu/
 
 1. Jalankan **Laragon (Start All)**.
 2. Instal database melalui browser: `http://localhost/pemantauan-suhu/database/install.php` atau jalankan `php database/install.php`.
-3. Buka Web Dashboard: `http://localhost/pemantauan-suhu/`.
-4. Klik **Uji Simulasi** untuk melihat tampilan data realtime, grafik, alert, dan cetak laporan.
+3. Buka Web Dashboard: `http://localhost/pemantauan-suhu/` dan buat akun admin pertama (harus dari PC server).
+4. Klik **Uji Simulasi** untuk melihat tampilan data realtime, grafik, dan alert (data simulasi tidak masuk laporan).
 5. Ikuti panduan perangkat keras & flashing ESP32 di [`docs/INSTALASI.md`](docs/INSTALASI.md) dan [`docs/wiring-diagram.html`](docs/wiring-diagram.html).

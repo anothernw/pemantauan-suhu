@@ -17,12 +17,18 @@
  *   "variant": "esp32_touch",
  *   "sensor": "DHT22",
  *   "rssi": -61,
- *   "firmware": "2.2.0"
+ *   "firmware": "2.3.0"
  * }
+ *
+ * Bentuk lain (api_key, room_code, dst. tetap sama):
+ *   "sensor_error": true   tanpa temperature/humidity: perangkat hidup tetapi sensor gagal dibaca
+ *   "backlog": [{"age_sec": 600, "temperature": 23.1, "humidity": 51, "temp_raw": .., "humi_raw": ..}]
+ *                          data yang tertahan selama server/WiFi mati
  */
 declare(strict_types=1);
 
 require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../config/alerts.php';
 
 try {
     $pdo = getDb();
@@ -57,6 +63,16 @@ try {
     $tempVal = $input['temperature'] ?? $input['suhu'] ?? null;
     $humiVal = $input['humidity'] ?? $input['lembab'] ?? null;
 
+    $sensorError = ($input['sensor_error'] ?? false) === true;
+
+    if (isset($input['backlog']) && is_array($input['backlog'])) {
+        jsonResponse(storeBacklog($pdo, $settings, $roomCode, $input['backlog']));
+    }
+
+    if ($roomCode !== '' && $sensorError) {
+        jsonResponse(recordSensorError($pdo, $roomCode, $input));
+    }
+
     if ($roomCode === '' || $tempVal === null || $humiVal === null || !is_numeric($tempVal) || !is_numeric($humiVal)) {
         jsonResponse([
             'ok'    => false,
@@ -68,12 +84,15 @@ try {
     $humidity    = round((float) $humiVal, 2);
 
     // Validasi rentang pembacaan masuk akal
-    if ($temperature < -40 || $temperature > 125 || $humidity < 0 || $humidity > 100) {
+    if ($temperature < -40 || $temperature > 125 || $humidity < -20 || $humidity > 120) {
         jsonResponse([
             'ok'    => false,
             'error' => 'Nilai suhu atau kelembaban di luar rentang sensor yang valid.',
         ], 422);
     }
+
+    // Offset kalibrasi bisa mendorong nilai sedikit melewati 0–100%
+    $humidity = max(0.0, min(100.0, $humidity));
 
     $tempRaw    = isset($input['temp_raw']) && is_numeric($input['temp_raw']) ? round((float) $input['temp_raw'], 2) : $temperature;
     $humiRaw    = isset($input['humi_raw']) && is_numeric($input['humi_raw']) ? round((float) $input['humi_raw'], 2) : $humidity;
@@ -138,7 +157,9 @@ try {
                  firmware_version = COALESCE(:fw, firmware_version),
                  device_variant = COALESCE(:variant, device_variant),
                  sensor_type = COALESCE(:sensor, sensor_type),
-                 last_seen_at = :seen
+                 last_seen_at = :seen,
+                 is_simulated = 0,
+                 sensor_ok = 1
              WHERE id = :id'
         );
         $updRoom->execute([
@@ -156,6 +177,13 @@ try {
             ':seen'    => $nowStr,
             ':id'      => $room['id'],
         ]);
+
+        // Perangkat asli mulai mengirim: tutup alert yang berasal dari simulasi
+        if ((int) $room['is_simulated'] === 1) {
+            $pdo->prepare("UPDATE alerts SET is_acknowledged = 1, acknowledged_at = NOW(), resolved_at = NOW(), open_key = NULL
+                           WHERE room_id = :rid AND resolved_at IS NULL AND message LIKE '[SIMULASI]%'")
+                ->execute([':rid' => $room['id']]);
+        }
     }
 
     $roomId = (int) $room['id'];
@@ -164,17 +192,25 @@ try {
     $humiMin = (float) $room['humi_min'];
     $humiMax = (float) $room['humi_max'];
 
-    // 1. Simpan ke tabel readings sesuai interval log (default 5 menit) agar database tetap ringan
+    closeAlert($pdo, $roomId, 'CONNECTION', 'OFFLINE');
+    closeAlert($pdo, $roomId, 'SENSOR', 'ERROR');
+
+    // 1. Simpan ke readings tiap interval log, dan segera bila status berubah atau lonjakan memburuk
     $intervalMin = max(1, (int) ($settings['log_interval_min'] ?? 5));
-    $lastLogStmt = $pdo->prepare('SELECT recorded_at FROM readings WHERE room_id = :rid ORDER BY id DESC LIMIT 1');
+    $lastLogStmt = $pdo->prepare(
+        'SELECT temperature, humidity, recorded_at FROM readings WHERE room_id = :rid AND is_simulated = 0 ORDER BY recorded_at DESC, id DESC LIMIT 1'
+    );
     $lastLogStmt->execute([':rid' => $roomId]);
-    $lastLog = $lastLogStmt->fetchColumn();
+    $lastLog = $lastLogStmt->fetch();
 
     $loggedReading = false;
-    if (!$lastLog || (time() - strtotime((string) $lastLog)) >= ($intervalMin * 60)) {
+    if (!$lastLog
+        || (time() - strtotime((string) $lastLog['recorded_at'])) >= ($intervalMin * 60)
+        || isNotableChange((float) $lastLog['temperature'], $temperature, $tempMin, $tempMax, 0.5)
+        || isNotableChange((float) $lastLog['humidity'], $humidity, $humiMin, $humiMax, 2.0)) {
         $insReading = $pdo->prepare(
-            'INSERT INTO readings (room_id, temperature, humidity, temp_raw, humi_raw, rssi, recorded_at)
-             VALUES (:rid, :t, :h, :tr, :hr, :rssi, :rec)'
+            'INSERT INTO readings (room_id, temperature, humidity, temp_raw, humi_raw, temp_min, temp_max, humi_min, humi_max, rssi, recorded_at)
+             VALUES (:rid, :t, :h, :tr, :hr, :tmin, :tmax, :hmin, :hmax, :rssi, :rec)'
         );
         $insReading->execute([
             ':rid'  => $roomId,
@@ -182,6 +218,10 @@ try {
             ':h'    => $humidity,
             ':tr'   => $tempRaw,
             ':hr'   => $humiRaw,
+            ':tmin' => $tempMin,
+            ':tmax' => $tempMax,
+            ':hmin' => $humiMin,
+            ':hmax' => $humiMax,
             ':rssi' => $rssi,
             ':rec'  => $nowStr,
         ]);
@@ -205,8 +245,8 @@ try {
                 ? 'WARNING'
                 : 'NORMAL';
             $insSched = $pdo->prepare(
-                'INSERT IGNORE INTO scheduled_logs (room_id, log_date, schedule_slot, temperature, humidity, status, recorded_at)
-                 VALUES (:rid, :ldate, :slot, :t, :h, :st, :rec)'
+                'INSERT IGNORE INTO scheduled_logs (room_id, log_date, schedule_slot, temperature, humidity, status, temp_min, temp_max, humi_min, humi_max, recorded_at)
+                 VALUES (:rid, :ldate, :slot, :t, :h, :st, :tmin, :tmax, :hmin, :hmax, :rec)'
             );
             $insSched->execute([
                 ':rid'   => $roomId,
@@ -215,6 +255,10 @@ try {
                 ':t'     => $temperature,
                 ':h'     => $humidity,
                 ':st'    => $statusSlot,
+                ':tmin'  => $tempMin,
+                ':tmax'  => $tempMax,
+                ':hmin'  => $humiMin,
+                ':hmax'  => $humiMax,
                 ':rec'   => $nowStr,
             ]);
             if ($insSched->rowCount() > 0) {
@@ -223,48 +267,9 @@ try {
         }
     }
 
-    // 3. Evaluasi ambang batas & pencatatan alert tanpa duplikasi spam
-    $alertsTriggered = [];
-    $checks = [];
-    if ($temperature > $tempMax) {
-        $checks[] = ['TEMPERATURE', 'HIGH', $temperature, $tempMax, sprintf('Suhu %s terlalu tinggi (%.1f°C > batas %.1f°C)', $room['name'], $temperature, $tempMax)];
-    } elseif ($temperature < $tempMin) {
-        $checks[] = ['TEMPERATURE', 'LOW', $temperature, $tempMin, sprintf('Suhu %s terlalu rendah (%.1f°C < batas %.1f°C)', $room['name'], $temperature, $tempMin)];
-    }
-
-    if ($humidity > $humiMax) {
-        $checks[] = ['HUMIDITY', 'HIGH', $humidity, $humiMax, sprintf('Kelembaban %s terlalu tinggi (%.1f%% > batas %.1f%%)', $room['name'], $humidity, $humiMax)];
-    } elseif ($humidity < $humiMin) {
-        $checks[] = ['HUMIDITY', 'LOW', $humidity, $humiMin, sprintf('Kelembaban %s terlalu rendah (%.1f%% < batas %.1f%%)', $room['name'], $humidity, $humiMin)];
-    }
-
-    foreach ($checks as [$metric, $type, $measured, $threshold, $msg]) {
-        $existing = $pdo->prepare(
-            'SELECT id FROM alerts WHERE room_id = :rid AND metric = :m AND alert_type = :t AND is_acknowledged = 0 LIMIT 1'
-        );
-        $existing->execute([':rid' => $roomId, ':m' => $metric, ':t' => $type]);
-        $existingId = $existing->fetchColumn();
-
-        if ($existingId) {
-            $updAlert = $pdo->prepare('UPDATE alerts SET measured_value = :mv, threshold_value = :tv, message = :msg WHERE id = :id');
-            $updAlert->execute([':mv' => $measured, ':tv' => $threshold, ':msg' => $msg, ':id' => $existingId]);
-        } else {
-            $insAlert = $pdo->prepare(
-                'INSERT INTO alerts (room_id, metric, alert_type, measured_value, threshold_value, message, created_at)
-                 VALUES (:rid, :m, :t, :mv, :tv, :msg, :created)'
-            );
-            $insAlert->execute([
-                ':rid'     => $roomId,
-                ':m'       => $metric,
-                ':t'       => $type,
-                ':mv'      => $measured,
-                ':tv'      => $threshold,
-                ':msg'     => $msg,
-                ':created' => $nowStr,
-            ]);
-            $alertsTriggered[] = $msg;
-        }
-    }
+    // 3. Alert ambang batas ruangan ini, dan alert offline untuk ruangan lain
+    $alertsNew = syncThresholdAlerts($pdo, $room, $temperature, $humidity);
+    syncOfflineAlerts($pdo, max(15, (int) ($settings['offline_timeout_sec'] ?? 120)));
 
     jsonResponse([
         'ok'              => true,
@@ -273,7 +278,7 @@ try {
         'room_name'       => $room['name'],
         'logged_reading'  => $loggedReading,
         'schedule_logged' => $scheduleLogged,
-        'alerts_new'      => count($alertsTriggered),
+        'alerts_new'      => $alertsNew,
         'thresholds'      => [
             'temp_min' => $tempMin,
             'temp_max' => $tempMax,
@@ -286,4 +291,113 @@ try {
         'ok'    => false,
         'error' => 'Kesalahan server: ' . $e->getMessage(),
     ], 500);
+}
+
+/**
+ * True bila nilai berpindah status (normal/tinggi/rendah), atau makin jauh di luar batas sebesar $step.
+ */
+function isNotableChange(float $previous, float $current, float $min, float $max, float $step): bool
+{
+    $state = static fn(float $v): int => $v > $max ? 1 : ($v < $min ? -1 : 0);
+    if ($state($previous) !== $state($current)) {
+        return true;
+    }
+    return match ($state($current)) {
+        1       => $current >= $previous + $step,
+        -1      => $current <= $previous - $step,
+        default => false,
+    };
+}
+
+function findRoom(PDO $pdo, string $roomCode): ?array
+{
+    $stmt = $pdo->prepare('SELECT * FROM rooms WHERE code = :code LIMIT 1');
+    $stmt->execute([':code' => $roomCode]);
+    return $stmt->fetch() ?: null;
+}
+
+/**
+ * Perangkat hidup tetapi sensornya gagal dibaca: catat kehadiran dan buka alert, tanpa menyimpan angka.
+ */
+function recordSensorError(PDO $pdo, string $roomCode, array $input): array
+{
+    $room = findRoom($pdo, $roomCode);
+    if (!$room) {
+        return ['ok' => true, 'message' => 'Ruangan terdaftar setelah sensor mengirim pembacaan pertama.'];
+    }
+    $roomId = (int) $room['id'];
+    $pdo->prepare(
+        'UPDATE rooms SET sensor_ok = 0, is_simulated = 0, last_seen_at = :seen, last_ip = :ip, last_rssi = COALESCE(:rssi, last_rssi) WHERE id = :id'
+    )->execute([
+        ':seen' => date('Y-m-d H:i:s'),
+        ':ip'   => substr((string) ($_SERVER['REMOTE_ADDR'] ?? ''), 0, 45),
+        ':rssi' => isset($input['rssi']) && is_numeric($input['rssi']) ? (int) $input['rssi'] : null,
+        ':id'   => $roomId,
+    ]);
+    closeAlert($pdo, $roomId, 'CONNECTION', 'OFFLINE');
+    $isNew = openAlert($pdo, $roomId, 'SENSOR', 'ERROR', "Sensor {$room['name']} gagal dibaca. Periksa kabel atau ganti sensor.");
+    return ['ok' => true, 'room_code' => $roomCode, 'alerts_new' => (int) $isNew];
+}
+
+/**
+ * Menyimpan data yang tertahan di perangkat selama server/WiFi mati.
+ * Umur data dihitung perangkat, jadi tidak bergantung pada NTP. Aman bila batch yang sama terkirim dua kali.
+ */
+function storeBacklog(PDO $pdo, array $settings, string $roomCode, array $items): array
+{
+    $room = findRoom($pdo, $roomCode);
+    if (!$room) {
+        jsonResponse(['ok' => false, 'error' => 'Ruangan belum terdaftar.'], 404);
+    }
+    $roomId = (int) $room['id'];
+    $limits = [
+        ':tmin' => $room['temp_min'], ':tmax' => $room['temp_max'],
+        ':hmin' => $room['humi_min'], ':hmax' => $room['humi_max'],
+    ];
+    $near = $pdo->prepare('SELECT 1 FROM readings WHERE room_id = :rid AND recorded_at BETWEEN :a AND :b LIMIT 1');
+    $insReading = $pdo->prepare(
+        'INSERT INTO readings (room_id, temperature, humidity, temp_raw, humi_raw, temp_min, temp_max, humi_min, humi_max, recorded_at)
+         VALUES (:rid, :t, :h, :tr, :hr, :tmin, :tmax, :hmin, :hmax, :rec)'
+    );
+    $insSched = $pdo->prepare(
+        'INSERT IGNORE INTO scheduled_logs (room_id, log_date, schedule_slot, temperature, humidity, status, temp_min, temp_max, humi_min, humi_max, recorded_at)
+         VALUES (:rid, :ldate, :slot, :t, :h, :st, :tmin, :tmax, :hmin, :hmax, :rec)'
+    );
+    $windowSec = max(1, min(59, (int) $settings['schedule_window_min'])) * 60;
+    $stored = 0;
+
+    foreach (array_slice($items, 0, 50) as $item) {
+        if (!is_array($item)
+            || !is_numeric($item['age_sec'] ?? null) || !is_numeric($item['temperature'] ?? null) || !is_numeric($item['humidity'] ?? null)
+            || $item['age_sec'] < 0 || $item['age_sec'] > 7 * 86400
+            || $item['temperature'] < -40 || $item['temperature'] > 125) {
+            continue;
+        }
+        $ts = time() - (int) $item['age_sec'];
+        $t = round((float) $item['temperature'], 2);
+        $h = round(max(0.0, min(100.0, (float) $item['humidity'])), 2);
+
+        $near->execute([':rid' => $roomId, ':a' => date('Y-m-d H:i:s', $ts - 60), ':b' => date('Y-m-d H:i:s', $ts + 60)]);
+        if (!$near->fetchColumn()) {
+            $insReading->execute([
+                ':rid' => $roomId, ':t' => $t, ':h' => $h,
+                ':tr'  => is_numeric($item['temp_raw'] ?? null) ? round((float) $item['temp_raw'], 2) : $t,
+                ':hr'  => is_numeric($item['humi_raw'] ?? null) ? round((float) $item['humi_raw'], 2) : $h,
+                ':rec' => date('Y-m-d H:i:s', $ts),
+            ] + $limits);
+            $stored++;
+        }
+
+        $warning = $t < (float) $room['temp_min'] || $t > (float) $room['temp_max'] || $h < (float) $room['humi_min'] || $h > (float) $room['humi_max'];
+        foreach (array_map('trim', explode(',', (string) $settings['schedule_times'])) as $slot) {
+            $slotTs = preg_match('/^\d{2}:\d{2}$/', $slot) ? strtotime(date('Y-m-d', $ts) . " {$slot}:00") : false;
+            if ($slotTs !== false && $ts >= $slotTs && $ts - $slotTs <= $windowSec) {
+                $insSched->execute([
+                    ':rid' => $roomId, ':ldate' => date('Y-m-d', $ts), ':slot' => $slot, ':t' => $t, ':h' => $h,
+                    ':st'  => $warning ? 'WARNING' : 'NORMAL', ':rec' => date('Y-m-d H:i:s', $ts),
+                ] + $limits);
+            }
+        }
+    }
+    return ['ok' => true, 'backlog_stored' => $stored];
 }

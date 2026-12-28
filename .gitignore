@@ -1,0 +1,13 @@
+# Kredensial khusus server
+config/config.local.php
+
+# Berkas keluaran & cadangan
+Claude outputs/
+*.zip
+*.log
+
+# Editor & OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

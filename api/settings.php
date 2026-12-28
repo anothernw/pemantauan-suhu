@@ -5,6 +5,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../config/auth.php';
+
+requireLoginApi();
 
 try {
     $pdo = getDb();
@@ -30,6 +33,21 @@ try {
             'INSERT INTO settings (setting_key, setting_value) VALUES (:k, :v)
              ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
         );
+
+        if (array_key_exists('schedule_times', $body)) {
+            $slots = [];
+            foreach (array_filter(array_map('trim', explode(',', (string) $body['schedule_times'])), 'strlen') as $raw) {
+                if (!preg_match('/^(\d{1,2})[:.](\d{2})$/', $raw, $m) || (int) $m[1] > 23 || (int) $m[2] > 59) {
+                    jsonResponse(['ok' => false, 'error' => "Jam jadwal \"{$raw}\" tidak valid. Gunakan format HH:MM, contoh 08:00,14:00."], 400);
+                }
+                $slots[] = sprintf('%02d:%s', (int) $m[1], $m[2]);
+            }
+            if (!$slots) {
+                jsonResponse(['ok' => false, 'error' => 'Isi minimal satu jam jadwal, contoh 08:00.'], 400);
+            }
+            sort($slots);
+            $body['schedule_times'] = implode(',', array_unique($slots));
+        }
 
         foreach ($allowed as $key) {
             if (!array_key_exists($key, $body)) {

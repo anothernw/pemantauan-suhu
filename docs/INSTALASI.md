@@ -11,7 +11,7 @@ Panduan ini mencakup instalasi dari nol: **Server Web & Database (Laragon)**, **
    C:\laragon\www\pemantauan-suhu
    ```
 2. Buka **Laragon**, klik **Start All** agar layanan **Apache** dan **MySQL** berjalan.
-3. Periksa kredensial database di `config/config.php` (default Laragon: host `127.0.0.1`, user `root`, password kosong `""`, database `pemantauan_suhu`).
+3. Bawaan Laragon (host `127.0.0.1`, user `root`, tanpa password, database `pemantauan_suhu`) langsung bisa dipakai. Bila berbeda, salin `config/config.example.php` menjadi `config/config.local.php` lalu sesuaikan.
 4. Buat database & seluruh tabel secara otomatis dengan salah satu cara berikut:
    - **Cara Otomatis via Browser**: buka `http://localhost/pemantauan-suhu/database/install.php`
    - **Cara Otomatis via Terminal**:
@@ -24,7 +24,8 @@ Panduan ini mencakup instalasi dari nol: **Server Web & Database (Laragon)**, **
    ```text
    http://localhost/pemantauan-suhu/
    ```
-6. Klik tombol **Uji Simulasi** di kanan atas untuk memastikan dashboard, grafik, peringatan, dan ekspor laporan berjalan normal sebelum menyalakan perangkat keras.
+6. Buat **akun admin pertama** saat diminta. Langkah ini hanya bisa dilakukan dari PC server. Lupa password: jalankan `php database/reset_password.php`.
+7. Klik tombol **Uji Simulasi** di kanan atas untuk memastikan dashboard, grafik, dan peringatan berjalan normal sebelum menyalakan perangkat keras. Data simulasi tidak masuk laporan.
 
 ### Cek IP LAN Server & Firewall Windows (Wajib agar ESP32 bisa mengirim data)
 1. Buka PowerShell / CMD di PC server dan jalankan:
@@ -34,7 +35,7 @@ Panduan ini mencakup instalasi dari nol: **Server Web & Database (Laragon)**, **
    Catat **IPv4 Address** pada adapter WiFi/Ethernet (misal: `192.168.1.10`).
 2. Pastikan URL endpoint berikut bisa diakses dari HP yang terhubung ke WiFi yang sama:
    ```text
-   http://192.168.1.10/pemantauan-suhu/api/dashboard.php
+   http://192.168.1.10/pemantauan-suhu/login.php
    ```
 3. Jika dari HP tidak bisa diakses (timeout), buka **Windows Defender Firewall -> Inbound Rules -> New Rule -> Port -> TCP Port 80 -> Allow the connection** (untuk profil Private/Domain).
 
@@ -117,6 +118,8 @@ Setelah firmware terpasang, Anda **tidak perlu upload ulang kode** saat memindah
    - *(Khusus Varian B)*: Anda juga bisa mengisi **Offset Kalibrasi Suhu & Kelembaban** di formulir yang sama.
 4. Klik **Save**. Perangkat akan terhubung ke WiFi, menyinkronkan jam NTP, dan langsung tampil **ONLINE** di Web Dashboard dalam 10 detik.
 
+> Bila WiFi tersimpan sedang tidak tersedia, perangkat **tidak** membuka portal. Pemantauan tetap berjalan dan WiFi disambung ulang di latar belakang. Untuk mengganti WiFi, buka portal secara manual seperti di bawah.
+
 ### Membuka Ulang Portal Konfigurasi Kapan Saja
 - **Varian A (Layar Sentuh)**: ketuk tombol **`SET`** (kiri atas) -> ketuk **`SETUP WIFI`**.
 - **Varian B (Standalone)**: tekan dan **tahan tombol `BOOT` (GPIO 0) selama 3 detik** hingga LED biru menyala terus.
@@ -140,6 +143,7 @@ Sistem mendukung **dua mekanisme sekaligus** agar jadwal pencatatan harian tidak
 
 | Gejala | Penyebab Umum | Solusi |
 | :--- | :--- | :--- |
+| Layar CYD berfungsi tetapi sentuhan tidak | `USE_HSPI_PORT` tidak aktif, sehingga layar dan touch berebut VSPI | Pastikan `User_Setup.h` disalin dari `User_Setup_CYD.h` terbaru, lalu upload ulang |
 | Layar CYD putih / blank | `User_Setup.h` di `TFT_eSPI` belum diganti atau driver salah | Salin `User_Setup_CYD.h` ke folder library `TFT_eSPI`; coba ganti `ILI9341_2_DRIVER` ke `ST7789_DRIVER` |
 | Sensor tampil `SENSOR ERROR` | Salah `#define` sensor, kabel terbalik, atau DHT22 4-pin tanpa pull-up | Cek `config.h`, pastikan VCC ke `3.3V`, cek kabel CN1 (`IO27`/`IO22`) atau DevKit (`IO4`/`IO21`/`IO22`) |
 | Status `NO SRV` / HTTP `-1` | Windows Firewall memblokir port 80 atau IP server berubah | Izinkan TCP Port 80 di Firewall Windows; cek `ipconfig` & set IP statis di router |

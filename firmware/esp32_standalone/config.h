@@ -4,7 +4,7 @@
 // KONFIGURASI HARDWARE - VARIAN B: ESP32 STANDALONE (DEVKIT V1 TANPA LAYAR)
 // ============================================================================
 
-#define FIRMWARE_VERSION "2.2.0-standalone"
+#define FIRMWARE_VERSION "2.3.0-standalone"
 
 // --- PILIH SALAH SATU SENSOR (beri komentar // pada yang tidak dipakai) ---
 #define SENSOR_TYPE_DHT22
@@ -34,6 +34,13 @@
 
 #define SENSOR_INTERVAL_MS 2000UL
 #define UPLOAD_INTERVAL_MS 10000UL
+
+#define SENSOR_FAIL_LIMIT  3         // Gagal baca berturut-turut sebelum dianggap SENSOR ERROR
+
+// --- PENYANGGA DATA SAAT SERVER/WIFI MATI ---
+#define BACKLOG_INTERVAL_MS 300000UL  // Simpan 1 data tiap 5 menit
+#define BACKLOG_MAX         576       // 48 jam
+#define BACKLOG_BATCH       20        // Data susulan per kiriman
 
 // --- NTP SERVER (WIB / GMT+7) ---
 #define NTP_SERVER_1       "pool.ntp.org"

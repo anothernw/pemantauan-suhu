@@ -3,11 +3,15 @@ declare(strict_types=1);
 
 date_default_timezone_set('Asia/Jakarta');
 
-define('DB_HOST', getenv('THERMO_DB_HOST') ?: '127.0.0.1');
-define('DB_PORT', getenv('THERMO_DB_PORT') ?: '3306');
-define('DB_NAME', getenv('THERMO_DB_NAME') ?: 'pemantauan_suhu');
-define('DB_USER', getenv('THERMO_DB_USER') ?: 'root');
-define('DB_PASS', getenv('THERMO_DB_PASS') ?: '');
+// Kredensial khusus server ini ditulis di config.local.php (tidak ikut ke Git); lihat config.example.php
+if (is_file(__DIR__ . '/config.local.php')) {
+    require_once __DIR__ . '/config.local.php';
+}
+defined('DB_HOST') || define('DB_HOST', getenv('THERMO_DB_HOST') ?: '127.0.0.1');
+defined('DB_PORT') || define('DB_PORT', getenv('THERMO_DB_PORT') ?: '3306');
+defined('DB_NAME') || define('DB_NAME', getenv('THERMO_DB_NAME') ?: 'pemantauan_suhu');
+defined('DB_USER') || define('DB_USER', getenv('THERMO_DB_USER') ?: 'root');
+defined('DB_PASS') || define('DB_PASS', getenv('THERMO_DB_PASS') ?: '');
 define('APP_VERSION', '1.0.0');
 
 /**
@@ -77,7 +81,7 @@ function sanitizeRoomCode(string $code): string
     $clean = strtolower(trim($code));
     $clean = preg_replace('/[^a-z0-9_-]/', '_', $clean) ?? '';
     $clean = preg_replace('/_+/', '_', $clean) ?? '';
-    return trim($clean, '_-');
+    return trim(substr($clean, 0, 50), '_-');
 }
 
 /**
@@ -115,11 +119,19 @@ function evaluateRoomStatus(array $room, int $offlineTimeoutSec): array
         }
     }
 
+    $sensorOk = (int) ($room['sensor_ok'] ?? 1) === 1;
+    if (!$sensorOk) {
+        $tempStatus = $humiStatus = 'UNKNOWN';
+    }
+
     $overall = 'OFFLINE';
     if ($isOnline) {
         $overall = ($tempStatus === 'NORMAL' && $humiStatus === 'NORMAL') ? 'NORMAL' : 'ALERT';
         if ($tempStatus === 'UNKNOWN' && $humiStatus === 'UNKNOWN') {
             $overall = 'NORMAL';
+        }
+        if (!$sensorOk) {
+            $overall = 'SENSOR_ERROR';
         }
     } elseif ($lastSeenTs === 0) {
         $overall = 'NEVER_SEEN';
@@ -127,6 +139,7 @@ function evaluateRoomStatus(array $room, int $offlineTimeoutSec): array
 
     return [
         'is_online'   => $isOnline,
+        'sensor_ok'   => $sensorOk,
         'seconds_ago' => $secondsAgo,
         'temp_status' => $tempStatus,
         'humi_status' => $humiStatus,

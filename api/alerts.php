@@ -5,6 +5,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../config/auth.php';
+
+requireLoginApi();
 
 try {
     $pdo = getDb();
@@ -16,11 +19,13 @@ try {
                 FROM alerts a
                 JOIN rooms r ON r.id = a.room_id';
         if ($status === 'active') {
+            $sql .= ' WHERE a.resolved_at IS NULL';
+        } elseif ($status === 'unacknowledged') {
             $sql .= ' WHERE a.is_acknowledged = 0';
-        } elseif ($status === 'acknowledged') {
-            $sql .= ' WHERE a.is_acknowledged = 1';
+        } elseif ($status === 'resolved') {
+            $sql .= ' WHERE a.resolved_at IS NOT NULL';
         }
-        $sql .= ' ORDER BY a.is_acknowledged ASC, a.created_at DESC LIMIT 200';
+        $sql .= ' ORDER BY (a.resolved_at IS NULL) DESC, a.created_at DESC LIMIT 200';
         $rows = $pdo->query($sql)->fetchAll();
         jsonResponse(['ok' => true, 'alerts' => $rows]);
     }
@@ -31,7 +36,7 @@ try {
 
         if ($action === 'ack_all') {
             $pdo->exec('UPDATE alerts SET is_acknowledged = 1, acknowledged_at = NOW() WHERE is_acknowledged = 0');
-            jsonResponse(['ok' => true, 'message' => 'Semua peringatan aktif telah ditandai selesai.']);
+            jsonResponse(['ok' => true, 'message' => 'Semua peringatan telah ditandai dilihat.']);
         }
 
         $id = (int) ($body['id'] ?? 0);
@@ -41,7 +46,7 @@ try {
 
         $stmt = $pdo->prepare('UPDATE alerts SET is_acknowledged = 1, acknowledged_at = NOW() WHERE id = :id');
         $stmt->execute([':id' => $id]);
-        jsonResponse(['ok' => true, 'message' => 'Peringatan telah ditandai selesai.']);
+        jsonResponse(['ok' => true, 'message' => 'Peringatan telah ditandai dilihat.']);
     }
 
     jsonResponse(['ok' => false, 'error' => 'Metode tidak didukung.'], 405);

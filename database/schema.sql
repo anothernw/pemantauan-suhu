@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS `rooms` (
   `last_ip` VARCHAR(45) DEFAULT NULL,
   `firmware_version` VARCHAR(32) DEFAULT NULL,
   `last_seen_at` DATETIME DEFAULT NULL,
+  `is_simulated` TINYINT(1) NOT NULL DEFAULT 0,
+  `sensor_ok` TINYINT(1) NOT NULL DEFAULT 1,
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -54,6 +56,11 @@ CREATE TABLE IF NOT EXISTS `readings` (
   `humidity` DECIMAL(5,2) NOT NULL,
   `temp_raw` DECIMAL(5,2) DEFAULT NULL,
   `humi_raw` DECIMAL(5,2) DEFAULT NULL,
+  `temp_min` DECIMAL(5,2) DEFAULT NULL,
+  `temp_max` DECIMAL(5,2) DEFAULT NULL,
+  `humi_min` DECIMAL(5,2) DEFAULT NULL,
+  `humi_max` DECIMAL(5,2) DEFAULT NULL,
+  `is_simulated` TINYINT(1) NOT NULL DEFAULT 0,
   `rssi` INT DEFAULT NULL,
   `recorded_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -70,6 +77,10 @@ CREATE TABLE IF NOT EXISTS `scheduled_logs` (
   `temperature` DECIMAL(5,2) NOT NULL,
   `humidity` DECIMAL(5,2) NOT NULL,
   `status` ENUM('NORMAL','WARNING') NOT NULL DEFAULT 'NORMAL',
+  `temp_min` DECIMAL(5,2) DEFAULT NULL,
+  `temp_max` DECIMAL(5,2) DEFAULT NULL,
+  `humi_min` DECIMAL(5,2) DEFAULT NULL,
+  `humi_max` DECIMAL(5,2) DEFAULT NULL,
   `recorded_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_schedule_room_date_slot` (`room_id`, `log_date`, `schedule_slot`),
@@ -81,17 +92,32 @@ CREATE TABLE IF NOT EXISTS `scheduled_logs` (
 CREATE TABLE IF NOT EXISTS `alerts` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `room_id` INT UNSIGNED NOT NULL,
-  `metric` ENUM('TEMPERATURE','HUMIDITY') NOT NULL,
-  `alert_type` ENUM('HIGH','LOW') NOT NULL,
-  `measured_value` DECIMAL(5,2) NOT NULL,
-  `threshold_value` DECIMAL(5,2) NOT NULL,
+  `metric` ENUM('TEMPERATURE','HUMIDITY','CONNECTION','SENSOR') NOT NULL,
+  `alert_type` ENUM('HIGH','LOW','OFFLINE','ERROR') NOT NULL,
+  `measured_value` DECIMAL(5,2) DEFAULT NULL,
+  `threshold_value` DECIMAL(5,2) DEFAULT NULL,
   `message` VARCHAR(255) NOT NULL,
   `is_acknowledged` TINYINT(1) NOT NULL DEFAULT 0,
   `acknowledged_at` DATETIME DEFAULT NULL,
+  `resolved_at` DATETIME DEFAULT NULL,
+  `open_key` VARCHAR(64) DEFAULT NULL,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_alerts_open_key` (`open_key`),
   KEY `idx_alerts_active` (`room_id`, `is_acknowledged`, `created_at`),
   CONSTRAINT `fk_alerts_room` FOREIGN KEY (`room_id`) REFERENCES `rooms` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 6. Tabel Akun Login Dashboard
+CREATE TABLE IF NOT EXISTS `users` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `username` VARCHAR(50) NOT NULL,
+  `password_hash` VARCHAR(255) NOT NULL,
+  `failed_count` INT UNSIGNED NOT NULL DEFAULT 0,
+  `locked_until` DATETIME DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_users_username` (`username`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ============================================================================

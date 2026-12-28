@@ -5,11 +5,18 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../config/auth.php';
+
+require_once __DIR__ . '/../config/alerts.php';
+
+requireLoginApi();
 
 try {
     $pdo = getDb();
     $settings = getAppSettings($pdo);
     $timeoutSec = max(15, (int) ($settings['offline_timeout_sec'] ?? 120));
+
+    syncOfflineAlerts($pdo, $timeoutSec);
 
     $roomsRaw = $pdo->query('SELECT * FROM rooms WHERE is_active = 1 ORDER BY id ASC')->fetchAll();
 
@@ -24,17 +31,17 @@ try {
         $eval = evaluateRoomStatus($r, $timeoutSec);
         if ($eval['is_online']) {
             $onlineCount++;
-            if ($r['last_temp'] !== null) {
+            if ($eval['sensor_ok'] && $r['last_temp'] !== null) {
                 $temps[] = (float) $r['last_temp'];
             }
-            if ($r['last_humi'] !== null) {
+            if ($eval['sensor_ok'] && $r['last_humi'] !== null) {
                 $humis[] = (float) $r['last_humi'];
             }
         } else {
             $offlineCount++;
         }
 
-        if ($eval['overall'] === 'ALERT') {
+        if (in_array($eval['overall'], ['ALERT', 'SENSOR_ERROR'], true)) {
             $alertRoomCount++;
         }
 
@@ -57,6 +64,7 @@ try {
             'last_ip'          => $r['last_ip'],
             'firmware_version' => $r['firmware_version'],
             'last_seen_at'     => $r['last_seen_at'],
+            'is_simulated'     => (bool) $r['is_simulated'],
             'status'           => $eval,
         ];
     }
@@ -65,7 +73,7 @@ try {
         'SELECT a.*, r.name AS room_name, r.code AS room_code
          FROM alerts a
          JOIN rooms r ON r.id = a.room_id
-         WHERE a.is_acknowledged = 0
+         WHERE a.is_acknowledged = 0 AND a.resolved_at IS NULL
          ORDER BY a.created_at DESC
          LIMIT 20'
     )->fetchAll();
@@ -96,6 +104,6 @@ try {
     jsonResponse([
         'ok'    => false,
         'error' => 'Gagal memuat data dashboard: ' . $e->getMessage(),
-        'needs_install' => str_contains(strtolower($e->getMessage()), 'unknown database') || str_contains(strtolower($e->getMessage()), "doesn't exist"),
+        'needs_install' => str_contains(strtolower($e->getMessage()), 'unknown database') || str_contains(strtolower($e->getMessage()), "doesn't exist") || str_contains(strtolower($e->getMessage()), 'unknown column'),
     ], 500);
 }

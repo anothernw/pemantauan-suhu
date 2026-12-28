@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/config/config.php';
+require_once __DIR__ . '/config/auth.php';
+
+requireLoginPage();
+$csrf = csrfToken();
 
 $serverUrl = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http')
     . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost')
@@ -12,9 +16,10 @@ $serverUrl = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' :
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
   <title>ThermoGuard IoT — Pemantauan Suhu &amp; Kelembaban ESP32</title>
   <link rel="stylesheet" href="assets/css/app.css">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" defer></script>
+  <script src="assets/vendor/chart-4.4.3.umd.js" defer></script>
 </head>
 <body>
   <div class="layout">
@@ -72,8 +77,12 @@ $serverUrl = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' :
 
         <div class="topbar-right">
           <span class="live-pill"><span class="live-dot"></span> <span id="serverClock">--:--:--</span></span>
-          <button class="btn btn-secondary btn-sm" id="btnSimulate" title="Kirim data uji coba sensor untuk semua ruangan">Uji Simulasi</button>
+          <button class="btn btn-secondary btn-sm" id="btnSimulate" title="Kirim data uji coba untuk ruangan yang belum punya data perangkat asli">Uji Simulasi</button>
           <button class="btn btn-primary btn-sm" id="btnRefresh">Muat Ulang</button>
+          <form method="post" action="logout.php" style="display:inline;">
+            <input type="hidden" name="csrf" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>">
+            <button type="submit" class="btn btn-secondary btn-sm">Keluar</button>
+          </form>
         </div>
       </header>
 
@@ -157,6 +166,7 @@ $serverUrl = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' :
             <div class="card-header">
               <div class="card-title">Grafik Tren Suhu &amp; Kelembaban</div>
             </div>
+            <div class="page-subtitle" id="historyNotice" style="display:none;color:var(--red);"></div>
             <div class="chart-wrap">
               <canvas id="historyChart"></canvas>
             </div>
@@ -183,10 +193,11 @@ $serverUrl = (isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' :
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <select class="select" id="alertFilter">
                   <option value="all">Semua Peringatan</option>
-                  <option value="active">Aktif (Belum Ditindak)</option>
-                  <option value="acknowledged">Sudah Ditandai Selesai</option>
+                  <option value="active">Masih Berlangsung</option>
+                  <option value="unacknowledged">Belum Dilihat</option>
+                  <option value="resolved">Sudah Normal</option>
                 </select>
-                <button class="btn btn-secondary btn-sm" id="btnAckAll">Tandai Semua Selesai</button>
+                <button class="btn btn-secondary btn-sm" id="btnAckAll">Tandai Semua Dilihat</button>
               </div>
             </div>
             <div class="table-wrap">
@@ -409,6 +420,6 @@ Room Code  : sesuai kolom "Kode Ruangan" pada tabel di atas (contoh: ruang_utama
   </div>
 
   <div class="toast" id="toast"></div>
-  <script src="assets/js/app.js"></script>
+  <script src="assets/js/app.js?v=<?= filemtime(__DIR__ . '/assets/js/app.js') ?>"></script>
 </body>
 </html>

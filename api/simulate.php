@@ -2,20 +2,31 @@
 /**
  * Endpoint simulasi pengiriman data sensor untuk uji coba Web Dashboard
  * sebelum perangkat keras ESP32 dinyalakan.
+ *
+ * Hanya menyentuh ruangan yang belum pernah menerima data perangkat asli. Datanya ditandai
+ * is_simulated, tidak masuk laporan, dan tidak pernah mengisi scheduled_logs.
  */
 declare(strict_types=1);
 
 require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../config/auth.php';
+
+require_once __DIR__ . '/../config/alerts.php';
+
+requireLoginApi();
+
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+    jsonResponse(['ok' => false, 'error' => 'Metode tidak didukung.'], 405);
+}
 
 try {
     $pdo = getDb();
-    $rooms = $pdo->query('SELECT * FROM rooms WHERE is_active = 1')->fetchAll();
+    $rooms = $pdo->query('SELECT * FROM rooms WHERE is_active = 1 AND (last_seen_at IS NULL OR is_simulated = 1)')->fetchAll();
     if (!$rooms) {
-        jsonResponse(['ok' => false, 'error' => 'Belum ada ruangan aktif.'], 400);
+        jsonResponse(['ok' => false, 'error' => 'Tidak ada ruangan untuk simulasi: semua ruangan aktif sudah memakai data perangkat asli.'], 400);
     }
 
     $nowStr = date('Y-m-d H:i:s');
-    $today  = date('Y-m-d');
     $updated = 0;
 
     foreach ($rooms as $r) {
@@ -28,13 +39,15 @@ try {
         $rssi = mt_rand(-74, -48);
 
         $upd = $pdo->prepare(
-            'UPDATE rooms SET last_temp = :t, last_humi = :h, last_temp_raw = :t, last_humi_raw = :h,
-                              last_rssi = :rssi, last_ip = :ip, firmware_version = :fw, last_seen_at = :seen
+            'UPDATE rooms SET last_temp = :t, last_humi = :h, last_temp_raw = :tr, last_humi_raw = :hr,
+                              last_rssi = :rssi, last_ip = :ip, firmware_version = :fw, last_seen_at = :seen, is_simulated = 1
              WHERE id = :id'
         );
         $upd->execute([
             ':t'    => $temp,
             ':h'    => $humi,
+            ':tr'   => $temp,
+            ':hr'   => $humi,
             ':rssi' => $rssi,
             ':ip'   => '192.168.1.' . (100 + (int) $r['id']),
             ':fw'   => '2.2.0-sim',
@@ -44,51 +57,24 @@ try {
 
         // Simpan 1 titik ke tabel readings untuk grafik
         $insR = $pdo->prepare(
-            'INSERT INTO readings (room_id, temperature, humidity, temp_raw, humi_raw, rssi, recorded_at)
-             VALUES (:rid, :t, :h, :t, :h, :rssi, :rec)'
+            'INSERT INTO readings (room_id, temperature, humidity, temp_raw, humi_raw, temp_min, temp_max, humi_min, humi_max, rssi, recorded_at, is_simulated)
+             VALUES (:rid, :t, :h, :tr, :hr, :tmin, :tmax, :hmin, :hmax, :rssi, :rec, 1)'
         );
         $insR->execute([
             ':rid'  => $r['id'],
             ':t'    => $temp,
             ':h'    => $humi,
+            ':tr'   => $temp,
+            ':hr'   => $humi,
+            ':tmin' => $r['temp_min'],
+            ':tmax' => $r['temp_max'],
+            ':hmin' => $r['humi_min'],
+            ':hmax' => $r['humi_max'],
             ':rssi' => $rssi,
             ':rec'  => $nowStr,
         ]);
 
-        // Simpan juga ke jadwal simulasi (08:00) jika belum ada hari ini agar tab Laporan Jadwal langsung bisa diuji
-        $statusSlot = ($temp < (float) $r['temp_min'] || $temp > (float) $r['temp_max'] || $humi < (float) $r['humi_min'] || $humi > (float) $r['humi_max'])
-            ? 'WARNING' : 'NORMAL';
-        $insS = $pdo->prepare(
-            'INSERT IGNORE INTO scheduled_logs (room_id, log_date, schedule_slot, temperature, humidity, status, recorded_at)
-             VALUES (:rid, :ld, :slot, :t, :h, :st, :rec)'
-        );
-        $insS->execute([
-            ':rid'  => $r['id'],
-            ':ld'   => $today,
-            ':slot' => '08:00',
-            ':t'    => $temp,
-            ':h'    => $humi,
-            ':st'   => $statusSlot,
-            ':rec'  => $nowStr,
-        ]);
-
-        // Evaluasi alert
-        if ($temp > (float) $r['temp_max']) {
-            $pdo->prepare(
-                'INSERT INTO alerts (room_id, metric, alert_type, measured_value, threshold_value, message, created_at)
-                 SELECT :rid, "TEMPERATURE", "HIGH", :mv, :tv, :msg, :created
-                 FROM DUAL WHERE NOT EXISTS (
-                   SELECT 1 FROM alerts WHERE room_id = :rid2 AND metric = "TEMPERATURE" AND alert_type = "HIGH" AND is_acknowledged = 0
-                 )'
-            )->execute([
-                ':rid'     => $r['id'],
-                ':rid2'    => $r['id'],
-                ':mv'      => $temp,
-                ':tv'      => $r['temp_max'],
-                ':msg'     => sprintf('Suhu %s terlalu tinggi (%.1f°C > batas %.1f°C)', $r['name'], $temp, (float) $r['temp_max']),
-                ':created' => $nowStr,
-            ]);
-        }
+        syncThresholdAlerts($pdo, $r, $temp, $humi, '[SIMULASI] ');
 
         $updated++;
     }

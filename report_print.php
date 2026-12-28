@@ -1,6 +1,11 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/config/config.php';
+require_once __DIR__ . '/config/auth.php';
+
+requireLoginPage();
+
+const REPORT_MAX_ROWS = 10000;
 
 $pdo = getDb();
 $settings = getAppSettings($pdo);
@@ -21,37 +26,41 @@ if ($roomId > 0) {
 }
 
 if ($mode === 'scheduled') {
-    $sql = 'SELECT s.log_date, s.schedule_slot, r.name AS room_name, r.temp_min, r.temp_max, r.humi_min, r.humi_max,
-                   s.temperature, s.humidity, s.status, s.recorded_at
-            FROM scheduled_logs s
-            JOIN rooms r ON r.id = s.room_id
-            WHERE s.log_date BETWEEN :from AND :to';
-    $params = [':from' => $from, ':to' => $to];
-    if ($roomId > 0) {
-        $sql .= ' AND s.room_id = :rid';
-        $params[':rid'] = $roomId;
-    }
-    $sql .= ' ORDER BY s.log_date ASC, s.schedule_slot ASC, r.name ASC';
+    $fromSql = 'FROM scheduled_logs d JOIN rooms r ON r.id = d.room_id WHERE d.log_date BETWEEN :from AND :to';
+    $columns = 'd.log_date, d.schedule_slot, d.status, d.recorded_at';
+    $order   = 'd.log_date ASC, d.schedule_slot ASC, r.name ASC';
+    $params  = [':from' => $from, ':to' => $to];
 } else {
-    $sql = 'SELECT d.recorded_at, r.name AS room_name, r.temp_min, r.temp_max, r.humi_min, r.humi_max,
-                   d.temperature, d.humidity
-            FROM readings d
-            JOIN rooms r ON r.id = d.room_id
-            WHERE d.recorded_at BETWEEN :from AND :to';
-    $params = [':from' => $from . ' 00:00:00', ':to' => $to . ' 23:59:59'];
-    if ($roomId > 0) {
-        $sql .= ' AND d.room_id = :rid';
-        $params[':rid'] = $roomId;
-    }
-    $sql .= ' ORDER BY d.recorded_at ASC LIMIT 2000';
+    $fromSql = 'FROM readings d JOIN rooms r ON r.id = d.room_id WHERE d.is_simulated = 0 AND d.recorded_at BETWEEN :from AND :to';
+    $columns = 'd.recorded_at';
+    $order   = 'd.recorded_at ASC, d.id ASC';
+    $params  = [':from' => $from . ' 00:00:00', ':to' => $to . ' 23:59:59'];
+}
+if ($roomId > 0) {
+    $fromSql .= ' AND d.room_id = :rid';
+    $params[':rid'] = $roomId;
 }
 
-$stmt = $pdo->prepare($sql);
+// Ringkasan dihitung dari seluruh data pada periode
+$aggStmt = $pdo->prepare(
+    "SELECT COUNT(*) AS n, MIN(d.temperature) AS tmin, AVG(d.temperature) AS tavg, MAX(d.temperature) AS tmax,
+            MIN(d.humidity) AS hmin, AVG(d.humidity) AS havg, MAX(d.humidity) AS hmax {$fromSql}"
+);
+$aggStmt->execute($params);
+$agg = $aggStmt->fetch();
+$total = (int) $agg['n'];
+
+// Batas yang dipakai adalah batas saat pencatatan. Data lama yang belum menyimpannya memakai batas saat ini (ditandai *).
+$stmt = $pdo->prepare(
+    "SELECT {$columns}, r.name AS room_name, d.temperature, d.humidity, d.temp_min IS NULL AS limits_missing,
+            COALESCE(d.temp_min, r.temp_min) AS temp_min, COALESCE(d.temp_max, r.temp_max) AS temp_max,
+            COALESCE(d.humi_min, r.humi_min) AS humi_min, COALESCE(d.humi_max, r.humi_max) AS humi_max
+     {$fromSql} ORDER BY {$order} LIMIT " . REPORT_MAX_ROWS
+);
 $stmt->execute($params);
 $rows = $stmt->fetchAll();
-
-$temps = array_map(static fn($r) => (float) $r['temperature'], $rows);
-$humis = array_map(static fn($r) => (float) $r['humidity'], $rows);
+$limit = static fn($v): string => (string) round((float) $v, 1);
+$hasMissingLimits = in_array(1, array_map('intval', array_column($rows, 'limits_missing')), true);
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -104,9 +113,13 @@ $humis = array_map(static fn($r) => (float) $r['humidity'], $rows);
   <div class="meta">
     <div><span>Ruangan</span><strong><?= htmlspecialchars($roomLabel, ENT_QUOTES, 'UTF-8') ?></strong></div>
     <div><span>Periode</span><strong><?= htmlspecialchars($from) ?> s/d <?= htmlspecialchars($to) ?></strong></div>
-    <div><span>Suhu (Min / Rata / Maks)</span><strong><?= $temps ? sprintf('%.1f / %.1f / %.1f °C', min($temps), array_sum($temps)/count($temps), max($temps)) : '-' ?></strong></div>
-    <div><span>Kelembaban (Min / Rata / Maks)</span><strong><?= $humis ? sprintf('%.1f / %.1f / %.1f %%', min($humis), array_sum($humis)/count($humis), max($humis)) : '-' ?></strong></div>
+    <div><span>Suhu (Min / Rata / Maks)</span><strong><?= $total ? sprintf('%.1f / %.1f / %.1f °C', $agg['tmin'], $agg['tavg'], $agg['tmax']) : '-' ?></strong></div>
+    <div><span>Kelembaban (Min / Rata / Maks)</span><strong><?= $total ? sprintf('%.1f / %.1f / %.1f %%', $agg['hmin'], $agg['havg'], $agg['hmax']) : '-' ?></strong></div>
   </div>
+
+  <?php if ($total > count($rows)): ?>
+    <p class="warn">Laporan ini hanya memuat <?= number_format(count($rows), 0, ',', '.') ?> dari <?= number_format($total, 0, ',', '.') ?> data. Persempit periode atau pilih satu ruangan agar lengkap.</p>
+  <?php endif; ?>
 
   <table>
     <thead>
@@ -133,7 +146,18 @@ $humis = array_map(static fn($r) => (float) $r['humidity'], $rows);
           <?php
             $t = (float) $r['temperature'];
             $h = (float) $r['humidity'];
-            $isWarn = $t < (float) $r['temp_min'] || $t > (float) $r['temp_max'] || $h < (float) $r['humi_min'] || $h > (float) $r['humi_max'];
+            $noLimits = (int) $r['limits_missing'] === 1;
+            $tempWarn = $t < (float) $r['temp_min'] || $t > (float) $r['temp_max'];
+            $humiWarn = $h < (float) $r['humi_min'] || $h > (float) $r['humi_max'];
+            if ($mode === 'scheduled') {
+                // Status resmi adalah status yang tersimpan saat pencatatan
+                $isWarn = $r['status'] === 'WARNING';
+                if ($noLimits) {
+                    $tempWarn = $humiWarn = false;
+                }
+            } else {
+                $isWarn = $tempWarn || $humiWarn;
+            }
           ?>
           <tr>
             <td><?= $i + 1 ?></td>
@@ -144,15 +168,18 @@ $humis = array_map(static fn($r) => (float) $r['humidity'], $rows);
               <td><?= htmlspecialchars($r['recorded_at']) ?></td>
             <?php endif; ?>
             <td><?= htmlspecialchars($r['room_name']) ?></td>
-            <td class="<?= ($t < (float) $r['temp_min'] || $t > (float) $r['temp_max']) ? 'warn' : '' ?>"><?= number_format($t, 1) ?></td>
-            <td class="<?= ($h < (float) $r['humi_min'] || $h > (float) $r['humi_max']) ? 'warn' : '' ?>"><?= number_format($h, 1) ?></td>
-            <td><?= number_format((float) $r['temp_min'], 0) ?>–<?= number_format((float) $r['temp_max'], 0) ?>°C / <?= number_format((float) $r['humi_min'], 0) ?>–<?= number_format((float) $r['humi_max'], 0) ?>%</td>
+            <td class="<?= $tempWarn ? 'warn' : '' ?>"><?= number_format($t, 1) ?></td>
+            <td class="<?= $humiWarn ? 'warn' : '' ?>"><?= number_format($h, 1) ?></td>
+            <td><?= $limit($r['temp_min']) ?>–<?= $limit($r['temp_max']) ?>°C / <?= $limit($r['humi_min']) ?>–<?= $limit($r['humi_max']) ?>%<?= $noLimits ? ' *' : '' ?></td>
             <td class="<?= $isWarn ? 'warn' : 'ok' ?>"><?= $isWarn ? 'DI LUAR BATAS' : 'NORMAL' ?></td>
           </tr>
         <?php endforeach; ?>
       <?php endif; ?>
     </tbody>
   </table>
+  <?php if ($hasMissingLimits): ?>
+    <p>* Data lama: batas saat pencatatan tidak tersimpan, yang tampil adalah batas saat ini.</p>
+  <?php endif; ?>
 
   <div class="sign-grid">
     <div>

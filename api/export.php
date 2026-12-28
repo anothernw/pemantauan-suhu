@@ -5,6 +5,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../config/auth.php';
+
+requireLoginApi();
 
 try {
     $pdo = getDb();
@@ -23,8 +26,9 @@ try {
     fwrite($out, "\xEF\xBB\xBF");
 
     if ($mode === 'scheduled') {
-        fputcsv($out, ['Tanggal', 'Jadwal', 'Kode Ruangan', 'Nama Ruangan', 'Suhu (°C)', 'Kelembaban (%)', 'Status', 'Waktu Tercatat']);
-        $sql = 'SELECT s.log_date, s.schedule_slot, r.code, r.name, s.temperature, s.humidity, s.status, s.recorded_at
+        fputcsv($out, ['Tanggal', 'Jadwal', 'Kode Ruangan', 'Nama Ruangan', 'Suhu (°C)', 'Kelembaban (%)', 'Status', 'Waktu Tercatat', 'Batas Suhu Min', 'Batas Suhu Maks', 'Batas Kelembaban Min', 'Batas Kelembaban Maks']);
+        $sql = 'SELECT s.log_date, s.schedule_slot, r.code, r.name, s.temperature, s.humidity, s.status, s.recorded_at,
+                       s.temp_min, s.temp_max, s.humi_min, s.humi_max
                 FROM scheduled_logs s
                 JOIN rooms r ON r.id = s.room_id
                 WHERE s.log_date BETWEEN :from AND :to';
@@ -40,11 +44,12 @@ try {
             fputcsv($out, $row);
         }
     } else {
-        fputcsv($out, ['Waktu', 'Kode Ruangan', 'Nama Ruangan', 'Suhu (°C)', 'Kelembaban (%)', 'Sinyal WiFi (dBm)']);
-        $sql = 'SELECT d.recorded_at, r.code, r.name, d.temperature, d.humidity, d.rssi
+        fputcsv($out, ['Waktu', 'Kode Ruangan', 'Nama Ruangan', 'Suhu (°C)', 'Kelembaban (%)', 'Sinyal WiFi (dBm)', 'Batas Suhu Min', 'Batas Suhu Maks', 'Batas Kelembaban Min', 'Batas Kelembaban Maks']);
+        $sql = 'SELECT d.recorded_at, r.code, r.name, d.temperature, d.humidity, d.rssi,
+                       d.temp_min, d.temp_max, d.humi_min, d.humi_max
                 FROM readings d
                 JOIN rooms r ON r.id = d.room_id
-                WHERE d.recorded_at BETWEEN :from AND :to';
+                WHERE d.is_simulated = 0 AND d.recorded_at BETWEEN :from AND :to';
         $params = [':from' => $from . ' 00:00:00', ':to' => $to . ' 23:59:59'];
         if ($roomId > 0) {
             $sql .= ' AND d.room_id = :rid';

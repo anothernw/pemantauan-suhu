@@ -22,7 +22,7 @@
 #define TFT_DC    2
 #define TFT_RST  -1
 
-// Touch ditangani oleh library XPT2046_Touchscreen pada HSPI terpisah
+// Layar memakai HSPI (USE_HSPI_PORT di bawah); touch XPT2046_Touchscreen memakai VSPI,
 // jadi TOUCH_CS di TFT_eSPI sengaja dinonaktifkan.
 
 #define LOAD_GLCD

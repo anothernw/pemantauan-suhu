@@ -60,6 +60,18 @@ unsigned long lastUploadTime = 0;
 unsigned long lastWiFiRetry  = 0;
 unsigned long btnPressStart  = 0;
 
+// ================= PENYANGGA SAAT SERVER/WIFI MATI =================
+// Umur data dihitung dari millis(), jadi tetap benar walau NTP tidak tersedia.
+// Tersimpan di RAM: hilang bila perangkat mati listrik.
+struct Sample { uint32_t at; int16_t t, h, tr, hr; };  // nilai x100
+Sample   backlog[BACKLOG_MAX];
+int      backlogHead  = 0;   // indeks data tertua
+int      backlogCount = 0;
+bool     inOutage     = false;
+uint32_t lastBuffered = 0;
+bool     ntpStarted   = false;
+int      sensorFailCount = 0;
+
 // =====================================================
 // HELPER LED STATUS
 // =====================================================
@@ -136,8 +148,11 @@ void bacaSensor() {
     suhuRaw = t;
     humiRaw = h;
     sensorValid = true;
+    sensorFailCount = 0;
   } else {
-    sensorValid = false;
+    // Satu-dua kali gagal baca itu wajar pada DHT22; anggap rusak setelah gagal berturut-turut
+    if (sensorFailCount < SENSOR_FAIL_LIMIT) sensorFailCount++;
+    if (sensorFailCount >= SENSOR_FAIL_LIMIT) sensorValid = false;
     Serial.println("[SENSOR] Gagal membaca sensor!");
   }
 }
@@ -149,10 +164,11 @@ void onSavePortalCallback() {
   shouldSavePortal = true;
 }
 
-void startWiFiPortal(bool forcePortal) {
+void startWiFiPortal() {
   shouldSavePortal = false;
   WiFiManager wm;
   wm.setSaveConfigCallback(onSavePortalCallback);
+  wm.setSaveParamsCallback(onSavePortalCallback);  // simpan URL/kode walau WiFi gagal tersambung
   wm.setConfigPortalTimeout(PORTAL_TIMEOUT_SEC);
 
   char bufServer[160];
@@ -188,13 +204,7 @@ void startWiFiPortal(bool forcePortal) {
     digitalWrite(LED_STATUS_PIN, HIGH);
   });
 
-  bool connected = false;
-  if (forcePortal) {
-    digitalWrite(LED_STATUS_PIN, HIGH);
-    connected = wm.startConfigPortal(AP_PORTAL_SSID, AP_PORTAL_PASS);
-  } else {
-    connected = wm.autoConnect(AP_PORTAL_SSID, AP_PORTAL_PASS);
-  }
+  bool connected = wm.startConfigPortal(AP_PORTAL_SSID, AP_PORTAL_PASS);
 
   digitalWrite(LED_STATUS_PIN, LOW);
 
@@ -213,11 +223,33 @@ void startWiFiPortal(bool forcePortal) {
     Serial.println("[CONFIG] Konfigurasi disimpan ke NVS.");
   }
 
-  if (connected && WiFi.status() == WL_CONNECTED) {
+  if (connected) {
     Serial.println("[WIFI] Terhubung! IP: " + WiFi.localIP().toString());
-    configTime(GMT_OFFSET_SEC, DAYLIGHT_OFFSET, NTP_SERVER_1, NTP_SERVER_2);
     blinkLed(2, 120);
   }
+  if (!connected) {
+    WiFi.mode(WIFI_STA);
+    if (wm.getWiFiIsSaved()) WiFi.begin();
+  }
+}
+
+// Dipanggil saat boot. Portal hanya terbuka bila belum ada WiFi tersimpan; selain itu perangkat
+// langsung memantau dan menyambung di latar belakang.
+void connectWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFiManager wm;
+  if (wm.getWiFiIsSaved()) {
+    WiFi.begin();
+  } else {
+    startWiFiPortal();
+  }
+}
+
+void startNtpOnce() {
+  if (ntpStarted || WiFi.status() != WL_CONNECTED) return;
+  configTime(GMT_OFFSET_SEC, DAYLIGHT_OFFSET, NTP_SERVER_1, NTP_SERVER_2);
+  ntpStarted = true;
 }
 
 // =====================================================
@@ -230,7 +262,7 @@ void checkPortalButton() {
     } else if (millis() - btnPressStart >= BTN_HOLD_MS) {
       btnPressStart = 0;
       Serial.println("[BTN] Tombol BOOT ditahan 3 detik -> Membuka Captive Portal...");
-      startWiFiPortal(true);
+      startWiFiPortal();
     }
   } else {
     btnPressStart = 0;
@@ -240,68 +272,128 @@ void checkPortalButton() {
 // =====================================================
 // UPLOAD DATA KE SERVER
 // =====================================================
+float suhuTerkalibrasi() { return suhuRaw + offsetSuhu; }
+float humiTerkalibrasi() { return constrain(humiRaw + offsetHumi, 0.0f, 100.0f); }
+
+double bulat2(float v) { return round(v * 100.0) / 100.0; }
+
+int postJson(const String &payload, String &resp) {
+  WiFiClient client;
+  HTTPClient http;
+  http.setConnectTimeout(2000);
+  http.setTimeout(4000);
+  if (!http.begin(client, cfgServerUrl)) return -1;
+  http.addHeader("Content-Type", "application/json");
+  if (cfgApiKey.length() > 0) http.addHeader("X-API-Key", cfgApiKey);
+  int code = http.POST(payload);
+  if (code == 200) resp = http.getString();
+  http.end();
+  return code;
+}
+
+// Simpan satu sampel tiap BACKLOG_INTERVAL_MS selama data tidak bisa dikirim
+void bufferReading() {
+  if (!sensorValid) return;
+  if (inOutage && millis() - lastBuffered < BACKLOG_INTERVAL_MS) return;
+  inOutage = true;
+  lastBuffered = millis();
+
+  Sample s;
+  s.at = lastBuffered;
+  s.t  = (int16_t)lroundf(suhuTerkalibrasi() * 100);
+  s.h  = (int16_t)lroundf(humiTerkalibrasi() * 100);
+  s.tr = (int16_t)lroundf(suhuRaw * 100);
+  s.hr = (int16_t)lroundf(humiRaw * 100);
+
+  if (backlogCount == BACKLOG_MAX) {  // penuh: buang yang tertua
+    backlogHead = (backlogHead + 1) % BACKLOG_MAX;
+    backlogCount--;
+  }
+  backlog[(backlogHead + backlogCount) % BACKLOG_MAX] = s;
+  backlogCount++;
+}
+
+// Kirim satu batch per siklus agar perangkat tidak lama tertahan
+void flushBacklog() {
+  if (backlogCount == 0) return;
+  int n = backlogCount < BACKLOG_BATCH ? backlogCount : BACKLOG_BATCH;
+
+  DynamicJsonDocument doc(4096);
+  doc["api_key"]   = cfgApiKey;
+  doc["room_code"] = cfgRoomCode;
+  JsonArray arr = doc.createNestedArray("backlog");
+  for (int i = 0; i < n; i++) {
+    const Sample &s = backlog[(backlogHead + i) % BACKLOG_MAX];
+    JsonObject o = arr.createNestedObject();
+    o["age_sec"]     = (uint32_t)(millis() - s.at) / 1000;
+    o["temperature"] = s.t / 100.0;
+    o["humidity"]    = s.h / 100.0;
+    o["temp_raw"]    = s.tr / 100.0;
+    o["humi_raw"]    = s.hr / 100.0;
+  }
+  String payload, resp;
+  serializeJson(doc, payload);
+  if (postJson(payload, resp) == 200) {
+    backlogHead = (backlogHead + n) % BACKLOG_MAX;
+    backlogCount -= n;
+    Serial.printf("[BACKLOG] %d data susulan terkirim, sisa %d\n", n, backlogCount);
+  }
+}
+
 void uploadData() {
   if (millis() - lastUploadTime < UPLOAD_INTERVAL_MS) return;
   lastUploadTime = millis();
 
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("[WIFI] Terputus, mencoba reconnect...");
     blinkLed(3, 100);
-    if (millis() - lastWiFiRetry > 20000) {
+    bufferReading();
+    if (millis() - lastWiFiRetry > 30000) {
       lastWiFiRetry = millis();
       WiFi.reconnect();
     }
     return;
   }
 
-  if (!sensorValid) {
-    blinkLed(3, 100);
-    return;
-  }
+  bool sensorFault = sensorFailCount >= SENSOR_FAIL_LIMIT;
+  if (!sensorValid && !sensorFault) return;  // belum ada pembacaan pertama
 
-  float suhu = suhuRaw + offsetSuhu;
-  float humi = humiRaw + offsetHumi;
-
-  StaticJsonDocument<384> doc;
-  doc["api_key"]     = cfgApiKey;
-  doc["room_code"]   = cfgRoomCode;
-  doc["room_name"]   = cfgRoomName;
-  doc["temperature"] = round(suhu * 100.0) / 100.0;
-  doc["humidity"]    = round(humi * 100.0) / 100.0;
-  doc["temp_raw"]    = round(suhuRaw * 100.0) / 100.0;
-  doc["humi_raw"]    = round(humiRaw * 100.0) / 100.0;
-  doc["offset_temp"] = offsetSuhu;
-  doc["offset_humi"] = offsetHumi;
-  doc["variant"]     = "esp32_standalone";
-  doc["sensor"]      = SENSOR_LABEL;
-  doc["rssi"]        = WiFi.RSSI();
-  doc["firmware"]    = FIRMWARE_VERSION;
-
-  String payload;
-  serializeJson(doc, payload);
-
-  WiFiClient client;
-  HTTPClient http;
-  http.setTimeout(5000);
-  if (!http.begin(client, cfgServerUrl)) {
-    blinkLed(3, 100);
-    return;
-  }
-  http.addHeader("Content-Type", "application/json");
-  if (cfgApiKey.length() > 0) {
-    http.addHeader("X-API-Key", cfgApiKey);
-  }
-
-  int code = http.POST(payload);
-  if (code == 200) {
-    Serial.printf("[OK] %s | T=%.2f C | H=%.2f %% | RSSI=%d dBm\n",
-                  cfgRoomCode.c_str(), suhu, humi, WiFi.RSSI());
-    blinkLed(1, 80);
+  StaticJsonDocument<768> doc;
+  doc["api_key"]   = cfgApiKey;
+  doc["room_code"] = cfgRoomCode;
+  doc["room_name"] = cfgRoomName;
+  doc["variant"]   = "esp32_standalone";
+  doc["sensor"]    = SENSOR_LABEL;
+  doc["rssi"]      = WiFi.RSSI();
+  doc["firmware"]  = FIRMWARE_VERSION;
+  if (sensorFault) {
+    doc["sensor_error"] = true;
   } else {
-    Serial.printf("[GAGAL] HTTP %d -> %s\n", code, cfgServerUrl.c_str());
-    blinkLed(3, 100);
+    doc["temperature"] = bulat2(suhuTerkalibrasi());
+    doc["humidity"]    = bulat2(humiTerkalibrasi());
+    doc["temp_raw"]    = bulat2(suhuRaw);
+    doc["humi_raw"]    = bulat2(humiRaw);
+    doc["offset_temp"] = offsetSuhu;
+    doc["offset_humi"] = offsetHumi;
   }
-  http.end();
+
+  String payload, resp;
+  serializeJson(doc, payload);
+  int code = postJson(payload, resp);
+  if (code != 200) {
+    Serial.printf("[UPLOAD GAGAL] HTTP %d\n", code);
+    blinkLed(3, 100);
+    bufferReading();
+    return;
+  }
+  if (sensorFault) {
+    blinkLed(3, 100);
+  } else {
+    Serial.printf("[OK] %s | T=%.2f C | H=%.2f %% | RSSI=%d dBm\n",
+                  cfgRoomCode.c_str(), suhuTerkalibrasi(), humiTerkalibrasi(), (int)WiFi.RSSI());
+    blinkLed(1, 80);
+  }
+  inOutage = false;
+  flushBacklog();
 }
 
 // =====================================================
@@ -318,10 +410,11 @@ void setup() {
 
   loadConfig();
   initSensor();
-  startWiFiPortal(false);
+  connectWiFi();
 }
 
 void loop() {
+  startNtpOnce();
   checkPortalButton();
   bacaSensor();
   uploadData();

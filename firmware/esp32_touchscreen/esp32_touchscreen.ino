@@ -42,7 +42,8 @@
 
 // ================= OBJEK HARDWARE =================
 TFT_eSPI tft = TFT_eSPI();
-SPIClass touchSPI = SPIClass(HSPI);
+// Layar memakai HSPI (USE_HSPI_PORT di User_Setup), jadi touch harus di VSPI karena pinnya berbeda
+SPIClass touchSPI = SPIClass(VSPI);
 XPT2046_Touchscreen touch(TOUCH_CS, TOUCH_IRQ);
 Preferences prefs;
 
@@ -54,6 +55,8 @@ String cfgRoomName  = DEFAULT_ROOM_NAME;
 
 float offset_suhu = 0.0f;
 float offset_humi = 0.0f;
+float edit_suhu   = 0.0f;  // nilai sementara di halaman kalibrasi, berlaku setelah SIMPAN
+float edit_humi   = 0.0f;
 
 // Ambang batas (otomatis disinkronkan dari server saat upload sukses)
 float threshTempMin = 18.0f;
@@ -80,6 +83,18 @@ PageMode currentPage = PAGE_MAIN;
 bool redrawUI    = true;
 bool saveSuccess = false;
 bool shouldSavePortal = false;
+
+// ================= PENYANGGA SAAT SERVER/WIFI MATI =================
+// Umur data dihitung dari millis(), jadi tetap benar walau NTP tidak tersedia.
+// Tersimpan di RAM: hilang bila perangkat mati listrik.
+struct Sample { uint32_t at; int16_t t, h, tr, hr; };  // nilai x100
+Sample   backlog[BACKLOG_MAX];
+int      backlogHead  = 0;   // indeks data tertua
+int      backlogCount = 0;
+bool     inOutage     = false;
+uint32_t lastBuffered = 0;
+bool     ntpStarted   = false;
+int      sensorFailCount = 0;
 
 // ================= WARNA UI =================
 #define C_BG      0xE71C
@@ -125,6 +140,8 @@ void loadConfig() {
 }
 
 void saveCalib() {
+  offset_suhu = edit_suhu;
+  offset_humi = edit_humi;
   prefs.begin("thermoguard", false);
   prefs.putFloat("os", offset_suhu);
   prefs.putFloat("oh", offset_humi);
@@ -204,8 +221,11 @@ void bacaSensor() {
     suhu_raw = t;
     humi_raw = h;
     sensorValid = true;
+    sensorFailCount = 0;
   } else {
-    sensorValid = false;
+    // Satu-dua kali gagal baca itu wajar pada DHT22; anggap rusak setelah gagal berturut-turut
+    if (sensorFailCount < SENSOR_FAIL_LIMIT) sensorFailCount++;
+    if (sensorFailCount >= SENSOR_FAIL_LIMIT) sensorValid = false;
     Serial.println("[SENSOR] Gagal membaca sensor!");
   }
 }
@@ -327,10 +347,11 @@ void onSavePortalCallback() {
   shouldSavePortal = true;
 }
 
-void startWiFiPortal(bool forcePortal) {
+void startWiFiPortal() {
   shouldSavePortal = false;
   WiFiManager wm;
   wm.setSaveConfigCallback(onSavePortalCallback);
+  wm.setSaveParamsCallback(onSavePortalCallback);  // simpan URL/kode walau WiFi gagal tersambung
   wm.setConfigPortalTimeout(PORTAL_TIMEOUT_SEC);
 
   char bufServer[160];
@@ -353,14 +374,8 @@ void startWiFiPortal(bool forcePortal) {
   wm.addParameter(&pCode);
   wm.addParameter(&pName);
 
-  bool connected = false;
-  if (forcePortal) {
-    drawPortalScreen();
-    connected = wm.startConfigPortal(AP_PORTAL_SSID, AP_PORTAL_PASS);
-  } else {
-    wm.setAPCallback([](WiFiManager*) { drawPortalScreen(); });
-    connected = wm.autoConnect(AP_PORTAL_SSID, AP_PORTAL_PASS);
-  }
+  drawPortalScreen();
+  bool connected = wm.startConfigPortal(AP_PORTAL_SSID, AP_PORTAL_PASS);
 
   if (shouldSavePortal) {
     cfgServerUrl = String(pServer.getValue());
@@ -374,23 +389,112 @@ void startWiFiPortal(bool forcePortal) {
     saveNetworkConfig();
   }
 
-  if (connected && WiFi.status() == WL_CONNECTED) {
-    configTime(GMT_OFFSET_SEC, DAYLIGHT_OFFSET, NTP_SERVER_1, NTP_SERVER_2);
+  if (!connected) {
+    WiFi.mode(WIFI_STA);
+    if (wm.getWiFiIsSaved()) WiFi.begin();
   }
 
   currentPage = PAGE_MAIN;
   redrawUI = true;
 }
 
+// Dipanggil saat boot. Portal hanya terbuka bila belum ada WiFi tersimpan; selain itu perangkat
+// langsung memantau dan menyambung di latar belakang.
+void connectWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFiManager wm;
+  if (wm.getWiFiIsSaved()) {
+    WiFi.begin();
+  } else {
+    startWiFiPortal();
+  }
+}
+
+void startNtpOnce() {
+  if (ntpStarted || WiFi.status() != WL_CONNECTED) return;
+  configTime(GMT_OFFSET_SEC, DAYLIGHT_OFFSET, NTP_SERVER_1, NTP_SERVER_2);
+  ntpStarted = true;
+}
+
 // =====================================================
 // UPLOAD DATA KE SERVER (HTTP POST JSON)
 // =====================================================
+float suhuTerkalibrasi() { return suhu_raw + offset_suhu; }
+float humiTerkalibrasi() { return constrain(humi_raw + offset_humi, 0.0f, 100.0f); }
+
+double bulat2(float v) { return round(v * 100.0) / 100.0; }
+
+int postJson(const String &payload, String &resp) {
+  WiFiClient client;
+  HTTPClient http;
+  http.setConnectTimeout(2000);
+  http.setTimeout(4000);
+  if (!http.begin(client, cfgServerUrl)) return -1;
+  http.addHeader("Content-Type", "application/json");
+  if (cfgApiKey.length() > 0) http.addHeader("X-API-Key", cfgApiKey);
+  int code = http.POST(payload);
+  if (code == 200) resp = http.getString();
+  http.end();
+  return code;
+}
+
+// Simpan satu sampel tiap BACKLOG_INTERVAL_MS selama data tidak bisa dikirim
+void bufferReading() {
+  if (!sensorValid) return;
+  if (inOutage && millis() - lastBuffered < BACKLOG_INTERVAL_MS) return;
+  inOutage = true;
+  lastBuffered = millis();
+
+  Sample s;
+  s.at = lastBuffered;
+  s.t  = (int16_t)lroundf(suhuTerkalibrasi() * 100);
+  s.h  = (int16_t)lroundf(humiTerkalibrasi() * 100);
+  s.tr = (int16_t)lroundf(suhu_raw * 100);
+  s.hr = (int16_t)lroundf(humi_raw * 100);
+
+  if (backlogCount == BACKLOG_MAX) {  // penuh: buang yang tertua
+    backlogHead = (backlogHead + 1) % BACKLOG_MAX;
+    backlogCount--;
+  }
+  backlog[(backlogHead + backlogCount) % BACKLOG_MAX] = s;
+  backlogCount++;
+}
+
+// Kirim satu batch per siklus agar perangkat tidak lama tertahan
+void flushBacklog() {
+  if (backlogCount == 0) return;
+  int n = backlogCount < BACKLOG_BATCH ? backlogCount : BACKLOG_BATCH;
+
+  DynamicJsonDocument doc(4096);
+  doc["api_key"]   = cfgApiKey;
+  doc["room_code"] = cfgRoomCode;
+  JsonArray arr = doc.createNestedArray("backlog");
+  for (int i = 0; i < n; i++) {
+    const Sample &s = backlog[(backlogHead + i) % BACKLOG_MAX];
+    JsonObject o = arr.createNestedObject();
+    o["age_sec"]     = (uint32_t)(millis() - s.at) / 1000;
+    o["temperature"] = s.t / 100.0;
+    o["humidity"]    = s.h / 100.0;
+    o["temp_raw"]    = s.tr / 100.0;
+    o["humi_raw"]    = s.hr / 100.0;
+  }
+  String payload, resp;
+  serializeJson(doc, payload);
+  if (postJson(payload, resp) == 200) {
+    backlogHead = (backlogHead + n) % BACKLOG_MAX;
+    backlogCount -= n;
+    Serial.printf("[BACKLOG] %d data susulan terkirim, sisa %d\n", n, backlogCount);
+  }
+}
+
 void uploadData() {
   if (millis() - lastUploadTime < UPLOAD_INTERVAL_MS) return;
   lastUploadTime = millis();
 
   if (WiFi.status() != WL_CONNECTED) {
     serverOk = false;
+    bufferReading();
     if (millis() - lastWiFiRetry > 30000) {
       lastWiFiRetry = millis();
       WiFi.reconnect();
@@ -398,73 +502,56 @@ void uploadData() {
     return;
   }
 
-  if (!sensorValid) {
-    serverOk = false;
-    return;
-  }
+  bool sensorFault = sensorFailCount >= SENSOR_FAIL_LIMIT;
+  if (!sensorValid && !sensorFault) return;  // belum ada pembacaan pertama
 
-  float suhu = suhu_raw + offset_suhu;
-  float humi = humi_raw + offset_humi;
-
-  StaticJsonDocument<384> doc;
-  doc["api_key"]     = cfgApiKey;
-  doc["room_code"]   = cfgRoomCode;
-  doc["room_name"]   = cfgRoomName;
-  doc["temperature"] = round(suhu * 100.0) / 100.0;
-  doc["humidity"]    = round(humi * 100.0) / 100.0;
-  doc["temp_raw"]    = round(suhu_raw * 100.0) / 100.0;
-  doc["humi_raw"]    = round(humi_raw * 100.0) / 100.0;
-  doc["offset_temp"] = offset_suhu;
-  doc["offset_humi"] = offset_humi;
-  doc["variant"]     = "esp32_touch";
-  doc["sensor"]      = SENSOR_LABEL;
-  doc["rssi"]        = WiFi.RSSI();
-  doc["firmware"]    = FIRMWARE_VERSION;
-
-  String payload;
-  serializeJson(doc, payload);
-
-  WiFiClient client;
-  HTTPClient http;
-  http.setTimeout(5000);
-  if (!http.begin(client, cfgServerUrl)) {
-    serverOk = false;
-    return;
-  }
-  http.addHeader("Content-Type", "application/json");
-  if (cfgApiKey.length() > 0) {
-    http.addHeader("X-API-Key", cfgApiKey);
-  }
-
-  int code = http.POST(payload);
-  if (code == 200) {
-    String resp = http.getString();
-    StaticJsonDocument<512> resDoc;
-    if (deserializeJson(resDoc, resp) == DeserializationError::Ok && resDoc["ok"] == true) {
-      serverOk = true;
-      if (resDoc.containsKey("thresholds")) {
-        threshTempMin = resDoc["thresholds"]["temp_min"] | threshTempMin;
-        threshTempMax = resDoc["thresholds"]["temp_max"] | threshTempMax;
-        threshHumiMin = resDoc["thresholds"]["humi_min"] | threshHumiMin;
-        threshHumiMax = resDoc["thresholds"]["humi_max"] | threshHumiMax;
-      }
-      if (resDoc.containsKey("room_name")) {
-        String srvName = resDoc["room_name"].as<String>();
-        if (srvName.length() > 0 && srvName != cfgRoomName) {
-          cfgRoomName = srvName;
-          saveNetworkConfig();
-          if (currentPage == PAGE_MAIN) redrawUI = true;
-        }
-      }
-    } else {
-      serverOk = false;
-    }
-    Serial.println("[UPLOAD OK] " + resp);
+  StaticJsonDocument<768> doc;
+  doc["api_key"]   = cfgApiKey;
+  doc["room_code"] = cfgRoomCode;
+  doc["room_name"] = cfgRoomName;
+  doc["variant"]   = "esp32_touch";
+  doc["sensor"]    = SENSOR_LABEL;
+  doc["rssi"]      = WiFi.RSSI();
+  doc["firmware"]  = FIRMWARE_VERSION;
+  if (sensorFault) {
+    doc["sensor_error"] = true;
   } else {
-    serverOk = false;
-    Serial.printf("[UPLOAD GAGAL] HTTP %d\n", code);
+    doc["temperature"] = bulat2(suhuTerkalibrasi());
+    doc["humidity"]    = bulat2(humiTerkalibrasi());
+    doc["temp_raw"]    = bulat2(suhu_raw);
+    doc["humi_raw"]    = bulat2(humi_raw);
+    doc["offset_temp"] = offset_suhu;
+    doc["offset_humi"] = offset_humi;
   }
-  http.end();
+
+  String payload, resp;
+  serializeJson(doc, payload);
+  int code = postJson(payload, resp);
+  if (code != 200) {
+    Serial.printf("[UPLOAD GAGAL] HTTP %d\n", code);
+    serverOk = false;
+    bufferReading();
+    return;
+  }
+  StaticJsonDocument<768> resDoc;
+  serverOk = deserializeJson(resDoc, resp) == DeserializationError::Ok && resDoc["ok"] == true;
+  if (!serverOk) return;
+  if (resDoc.containsKey("thresholds")) {
+    threshTempMin = resDoc["thresholds"]["temp_min"] | threshTempMin;
+    threshTempMax = resDoc["thresholds"]["temp_max"] | threshTempMax;
+    threshHumiMin = resDoc["thresholds"]["humi_min"] | threshHumiMin;
+    threshHumiMax = resDoc["thresholds"]["humi_max"] | threshHumiMax;
+  }
+  if (resDoc.containsKey("room_name")) {
+    String srvName = resDoc["room_name"].as<String>();
+    if (srvName.length() > 0 && srvName != cfgRoomName) {
+      cfgRoomName = srvName;
+      saveNetworkConfig();
+      if (currentPage == PAGE_MAIN) redrawUI = true;
+    }
+  }
+  inOutage = false;
+  flushBacklog();
 }
 
 // =====================================================
@@ -522,8 +609,8 @@ void updateMainValue() {
     return;
   }
 
-  float suhu = suhu_raw + offset_suhu;
-  float humi = humi_raw + offset_humi;
+  float suhu = suhuTerkalibrasi();
+  float humi = humiTerkalibrasi();
 
   uint16_t suhuColor = getTempColor(suhu);
   uint16_t humiColor = getHumiColor(humi);
@@ -623,7 +710,7 @@ void drawSetting() {
   tft.fillRect(68, 86, 104, 46, C_CARD);
   tft.setTextColor(C_TEXT, C_CARD);
   tft.setTextSize(3);
-  String tsv = (offset_suhu >= 0 ? "+" : "") + String(offset_suhu, 1);
+  String tsv = (edit_suhu >= 0 ? "+" : "") + String(edit_suhu, 1);
   tft.setCursor(68 + (104 - (int)tsv.length() * 18) / 2, 99);
   tft.print(tsv);
 
@@ -640,7 +727,7 @@ void drawSetting() {
   tft.fillRect(68, 184, 104, 46, C_CARD);
   tft.setTextColor(C_TEXT, C_CARD);
   tft.setTextSize(3);
-  String hsv = (offset_humi >= 0 ? "+" : "") + String(offset_humi, 1);
+  String hsv = (edit_humi >= 0 ? "+" : "") + String(edit_humi, 1);
   tft.setCursor(68 + (104 - (int)hsv.length() * 18) / 2, 197);
   tft.print(hsv);
 
@@ -706,10 +793,12 @@ void handleTouch() {
 
   if (currentPage == PAGE_MENU) {
     if (x >= 12 && x <= 228 && y >= MENU_KAL_Y - 4 && y <= MENU_KAL_Y + MENU_BTN_H + 4) {
+      edit_suhu = offset_suhu;
+      edit_humi = offset_humi;
       currentPage = PAGE_SETTING;
       redrawUI = true;
     } else if (x >= 12 && x <= 228 && y >= MENU_WIFI_Y - 4 && y <= MENU_WIFI_Y + MENU_BTN_H + 4) {
-      startWiFiPortal(true);
+      startWiFiPortal();
     } else if (x >= 12 && x <= 228 && y >= MENU_LIC_Y - 4 && y <= MENU_LIC_Y + MENU_BTN_H + 4) {
       currentPage = PAGE_LICENSE;
       redrawUI = true;
@@ -719,16 +808,16 @@ void handleTouch() {
 
   if (currentPage == PAGE_SETTING) {
     if (x >= 16 && x <= 64 && y >= 86 && y <= 132) {
-      offset_suhu -= 0.5f;
+      edit_suhu -= 0.5f;
       redrawUI = true;
     } else if (x >= 176 && x <= 224 && y >= 86 && y <= 132) {
-      offset_suhu += 0.5f;
+      edit_suhu += 0.5f;
       redrawUI = true;
     } else if (x >= 16 && x <= 64 && y >= 184 && y <= 230) {
-      offset_humi -= 0.5f;
+      edit_humi -= 0.5f;
       redrawUI = true;
     } else if (x >= 176 && x <= 224 && y >= 184 && y <= 230) {
-      offset_humi += 0.5f;
+      edit_humi += 0.5f;
       redrawUI = true;
     } else if (x >= 8 && x <= 116 && y >= 258 && y <= 306) {
       saveCalib();
@@ -776,12 +865,11 @@ void setup() {
   tft.print("Sensor: ");
   tft.print(SENSOR_LABEL);
 
-  startWiFiPortal(false);
-  bacaSensor();
-  uploadData();
+  connectWiFi();
 }
 
 void loop() {
+  startNtpOnce();
   bacaSensor();
   uploadData();
   handleTouch();
